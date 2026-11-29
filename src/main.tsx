@@ -30,7 +30,7 @@ class ErrorBoundary extends Component<Props, State> {
     if (this.state.hasError) {
       return (
         <div style={{ background: '#1c1c1e', color: 'rgba(255,255,255,0.92)', height: '100vh', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', fontFamily: 'var(--font-sans)', textAlign: 'center', padding: '20px', boxSizing: 'border-box' }}>
-          <h2 style={{ fontSize: '17px', fontWeight: 600, letterSpacing: '-0.02em', marginBottom: '8px' }}>JARVIS başlatılamadı</h2>
+          <h2 style={{ fontSize: '17px', fontWeight: 600, letterSpacing: '-0.02em', marginBottom: '8px' }}>Shaz başlatılamadı</h2>
           <p style={{ fontSize: '13px', color: 'rgba(255,255,255,0.7)', maxWidth: '400px', wordBreak: 'break-word', marginBottom: '20px' }}>
             {this.state.error?.message || 'Bilinmeyen bir arayüz hatası oluştu.'}
           </p>

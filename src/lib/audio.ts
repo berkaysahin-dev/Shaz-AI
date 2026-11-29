@@ -1,7 +1,7 @@
 // Audio helpers: one shared AudioContext, UI sounds, microphone capture with
 // voice activity detection, and playback that reports its level to the orb.
 
-export type JarvisSoundType = 'wake' | 'start' | 'stop' | 'success' | 'process' | 'error';
+export type ShazSoundType = 'wake' | 'start' | 'stop' | 'success' | 'process' | 'error';
 
 let sharedCtx: AudioContext | null = null;
 
@@ -31,7 +31,7 @@ function tone(ctx: AudioContext, freq: number, start: number, dur: number, peak:
   osc.stop(start + dur + 0.02);
 }
 
-export function playJarvisSound(type: JarvisSoundType) {
+export function playShazSound(type: ShazSoundType) {
   try {
     const ctx = getAudioContext();
     const now = ctx.currentTime + 0.01;
@@ -58,7 +58,7 @@ export function playJarvisSound(type: JarvisSoundType) {
         break;
     }
   } catch (e) {
-    console.warn('[JARVIS] sound error', e);
+    console.warn('[Shaz] sound error', e);
   }
 }
 

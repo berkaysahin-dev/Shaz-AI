@@ -1,6 +1,6 @@
 @echo off
-title JARVIS - TELEFONDAN BAGLAN
-echo Starting JARVIS for LAN access...
+title Shaz - TELEFONDAN BAGLAN
+echo Starting Shaz for LAN access...
 echo.
 echo Lutfen asagida "Network:" yazan IP adresini telefonunuzun tarayicisina yazin.
 echo Bilgisayariniz ve telefonunuz ayni Wi-Fi aginda olmalidir.

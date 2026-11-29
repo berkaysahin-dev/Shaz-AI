@@ -240,7 +240,7 @@ export async function generate(opts: GenerateOptions): Promise<GenerateResult> {
   throw lastError ?? new GeminiError('server', 'Gemini yanıt vermedi.');
 }
 
-/** Verifies the key and returns the model JARVIS will use. */
+/** Verifies the key and returns the model Shaz will use. */
 export async function testConnection(apiKey: string): Promise<string> {
   modelCache = null;
   const res = await generate({

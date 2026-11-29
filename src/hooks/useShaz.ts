@@ -1,13 +1,13 @@
 import { useState, useRef, useCallback, useEffect } from 'react';
 import { GEMINI_CONFIG } from '../config/geminiConfig';
-import { MicRecorder, playAudio, playJarvisSound, base64ToBytes, type Playback, type RecordingEnd } from '../lib/audio';
+import { MicRecorder, playAudio, playShazSound, base64ToBytes, type Playback, type RecordingEnd } from '../lib/audio';
 import { generate, synthesizeSpeech, testConnection, GeminiError, type Content, type Part, type GeminiErrorKind } from '../lib/gemini';
 
-export { playJarvisSound };
-export type JarvisStatus = 'idle' | 'listening' | 'processing' | 'speaking' | 'error';
-export type JarvisLanguage = 'tr-TR' | 'en-US';
+export { playShazSound };
+export type ShazStatus = 'idle' | 'listening' | 'processing' | 'speaking' | 'error';
+export type ShazLanguage = 'tr-TR' | 'en-US';
 export type VoiceEngine = 'gemini' | 'edge';
-export type JarvisErrorKind = GeminiErrorKind | 'mic' | 'key';
+export type ShazErrorKind = GeminiErrorKind | 'mic' | 'key';
 type ListenMode = 'active' | 'followup' | 'passive';
 
 export interface Message {
@@ -39,8 +39,8 @@ const ipc = (): any | null => {
   try { return (window as any).require('electron').ipcRenderer; } catch { return null; }
 };
 
-// Conversation memory lives for the whole JARVIS session (until the app quits). sessionStorage
-// survives closing the window to the tray and page reloads, and is wiped when JARVIS exits.
+// Conversation memory lives for the whole Shaz session (until the app quits). sessionStorage
+// survives closing the window to the tray and page reloads, and is wiped when Shaz exits.
 function readSession<T>(key: string, fallback: T): T {
   try {
     const v = sessionStorage.getItem(key);
@@ -53,7 +53,7 @@ function writeSession(key: string, value: unknown) {
   try { sessionStorage.setItem(key, JSON.stringify(value)); } catch { /* quota: keep in memory */ }
 }
 
-// True when a transcript is just JARVIS hearing its own voice from the speakers
+// True when a transcript is just Shaz hearing its own voice from the speakers
 const words = (s: string) => s.toLocaleLowerCase('tr-TR').replace(/[^\p{L}\p{N}\s]/gu, ' ').split(/\s+/).filter(w => w.length > 1);
 function isOwnEcho(heard: string, spoken: string): boolean {
   const h = words(heard);
@@ -200,10 +200,11 @@ async function runTool(name: string, args: any): Promise<string> {
    Speech helpers
    -------------------------------------------------------------------------- */
 
-// How "Jarvis" comes back from speech-to-text, especially with a Turkish accent:
-// "Jarvis", "Jarvis'e", "Carvis", "Çarvis", "Cervis", "Jervis", "Javis", "Jarwis"…
-const WAKE_WORD = /^(jarv|carv|çarv|cerv|çerv|jerv|charv|jarw|carw|jav[iıy]s|jarb[iı]s)/;
-// Words that may come before the name: "Hey, Jarvis", "Merhaba Jarvis", "Tamam Jarvis"
+// How "Shaz" comes back from speech-to-text, especially with a Turkish accent:
+// "Shaz", "Shaz'a", "Şaz", "Şaz'ın", "Chaz", "Schaz", "Shahz"… (a bare "saz" is a
+// common Turkish word, so it does not count)
+const WAKE_WORD = /^(shaz|şaz|chaz|schaz|shahz|şahz|shas)(a|ı|ın|ım|da|dan|la|cım|s)?$/;
+// Words that may come before the name: "Hey, Shaz", "Merhaba Shaz", "Tamam Shaz"
 const WAKE_FILLERS = new Set(['hey', 'heyy', 'hei', 'hay', 'ey', 'hi', 'hello', 'merhaba', 'selam', 'alo', 'ok', 'okay', 'tamam', 'oke']);
 const wordKey = (w: string) => w.toLocaleLowerCase('tr-TR').replace(/[^a-zçğıöşü]/g, '');
 
@@ -233,7 +234,7 @@ export type RoutineActionType = 'app' | 'url' | 'search' | 'youtube' | 'media' |
 export interface RoutineAction { type: RoutineActionType; value: string }
 export interface Routine {
   id: string;
-  /** What the user says. Empty = just "Hey Jarvis" on its own. */
+  /** What the user says. Empty = just "Hey Shaz" on its own. */
   trigger: string;
   reply: string;
   actions: RoutineAction[];
@@ -249,7 +250,7 @@ export function findRoutine(routines: Routine[], request: string, wakeWordOnly: 
     if (r.enabled === false) continue;
     const trig = normalizePhrase(r.trigger || '');
     if (!trig) {
-      // "" means "just Hey Jarvis"; a phrase command with nothing typed yet never matches
+      // "" means "just Hey Shaz"; a phrase command with nothing typed yet never matches
       if (wakeWordOnly && !r.trigger) return r;
       continue;
     }
@@ -274,14 +275,14 @@ const STOP_PHRASES = new Set([
   'stop', 'cancel', 'be quiet', 'quiet', 'shut up', 'never mind', 'nevermind',
 ]);
 
-// Only a whole utterance that is a stop phrase stops JARVIS. "Müziği durdur" must reach Gemini.
+// Only a whole utterance that is a stop phrase stops Shaz. "Müziği durdur" must reach Gemini.
 function isStopCommand(text: string): boolean {
   const clean = text.toLocaleLowerCase('tr-TR').replace(/[.,!?;:'"]/g, '').replace(/\s+/g, ' ').trim();
   const { rest } = stripWakeWord(clean);
   return STOP_PHRASES.has(clean) || STOP_PHRASES.has(rest);
 }
 
-// JARVIS never shows or speaks emoji, even if the model or a custom command adds some
+// Shaz never shows or speaks emoji, even if the model or a custom command adds some
 const EMOJI = /[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}\u{FE0F}\u{200D}\u{20E3}]/gu;
 export function stripEmoji(text: string): string {
   return text.replace(EMOJI, '').replace(/[ \t]{2,}/g, ' ').trim();
@@ -300,58 +301,58 @@ function speakable(text: string): string {
    Hook
    -------------------------------------------------------------------------- */
 
-export function useJarvis(apiKey: string, language: JarvisLanguage = 'tr-TR', routines: Routine[] = []) {
+export function useShaz(apiKey: string, language: ShazLanguage = 'tr-TR', routines: Routine[] = []) {
   const tr = language === 'tr-TR';
-  const [status, setStatus] = useState<JarvisStatus>('idle');
+  const [status, setStatus] = useState<ShazStatus>('idle');
   const [audioLevel, setAudioLevel] = useState(0);
-  const [conversation, setConversation] = useState<Message[]>(() => readSession<Message[]>('jarvis_conversation', []));
+  const [conversation, setConversation] = useState<Message[]>(() => readSession<Message[]>('shaz_conversation', []));
   const [currentResponse, setCurrentResponse] = useState('');
   const [liveTranscript, setLiveTranscript] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
-  const [errorKind, setErrorKind] = useState<JarvisErrorKind | null>(null);
+  const [errorKind, setErrorKind] = useState<ShazErrorKind | null>(null);
   const [notice, setNotice] = useState('');
   const [isMuted, setIsMuted] = useState(false);
 
-  const [voicePitch, setVoicePitchState] = useState<number>(() => readPref<number>('jarvis_voice_pitch', 1.0));
-  const [voiceRate, setVoiceRateState] = useState<number>(() => readPref<number>('jarvis_voice_rate', 1.0));
-  const [voiceEngine, setVoiceEngineState] = useState<VoiceEngine>(() => readPref<string>('jarvis_voice_engine', 'gemini') as VoiceEngine);
-  const [geminiVoice, setGeminiVoiceState] = useState<string>(() => readPref<string>('jarvis_gemini_voice', 'Charon'));
-  const [edgeVoice, setEdgeVoiceState] = useState<string>(() => readPref<string>('jarvis_edge_voice', 'tr-TR-AhmetNeural'));
+  const [voicePitch, setVoicePitchState] = useState<number>(() => readPref<number>('shaz_voice_pitch', 1.0));
+  const [voiceRate, setVoiceRateState] = useState<number>(() => readPref<number>('shaz_voice_rate', 1.0));
+  const [voiceEngine, setVoiceEngineState] = useState<VoiceEngine>(() => readPref<string>('shaz_voice_engine', 'gemini') as VoiceEngine);
+  const [geminiVoice, setGeminiVoiceState] = useState<string>(() => readPref<string>('shaz_gemini_voice', 'Charon'));
+  const [edgeVoice, setEdgeVoiceState] = useState<string>(() => readPref<string>('shaz_edge_voice', 'tr-TR-AhmetNeural'));
   const [isAlwaysListening, setIsAlwaysListening] = useState<boolean>(() => {
-    // "Hey Jarvis" is on by default from this version; the toolbar button still turns it off
-    if (!localStorage.getItem('jarvis_wake_v2')) {
-      localStorage.setItem('jarvis_wake_v2', '1');
-      localStorage.setItem('jarvis_always_listening', 'true');
+    // "Hey Shaz" is on by default from this version; the toolbar button still turns it off
+    if (!localStorage.getItem('shaz_wake_v2')) {
+      localStorage.setItem('shaz_wake_v2', '1');
+      localStorage.setItem('shaz_always_listening', 'true');
       return true;
     }
-    return readPref<boolean>('jarvis_always_listening', false);
+    return readPref<boolean>('shaz_always_listening', false);
   });
 
   const persist = <T,>(key: string, setter: (v: T) => void) => (v: T) => { setter(v); localStorage.setItem(key, String(v)); };
-  const setVoicePitch = persist<number>('jarvis_voice_pitch', setVoicePitchState);
-  const setVoiceRate = persist<number>('jarvis_voice_rate', setVoiceRateState);
-  const setVoiceEngine = persist<VoiceEngine>('jarvis_voice_engine', setVoiceEngineState);
-  const setGeminiVoice = persist<string>('jarvis_gemini_voice', setGeminiVoiceState);
-  const setEdgeVoice = persist<string>('jarvis_edge_voice', setEdgeVoiceState);
+  const setVoicePitch = persist<number>('shaz_voice_pitch', setVoicePitchState);
+  const setVoiceRate = persist<number>('shaz_voice_rate', setVoiceRateState);
+  const setVoiceEngine = persist<VoiceEngine>('shaz_voice_engine', setVoiceEngineState);
+  const setGeminiVoice = persist<string>('shaz_gemini_voice', setGeminiVoiceState);
+  const setEdgeVoice = persist<string>('shaz_edge_voice', setEdgeVoiceState);
 
   // Refs keep async callbacks reading current values instead of stale closures
   const live = useRef({ apiKey, language, isMuted, isAlwaysListening, voicePitch, voiceRate, voiceEngine, geminiVoice, edgeVoice, routines });
   live.current = { apiKey, language, isMuted, isAlwaysListening, voicePitch, voiceRate, voiceEngine, geminiVoice, edgeVoice, routines };
 
-  const statusRef = useRef<JarvisStatus>('idle');
+  const statusRef = useRef<ShazStatus>('idle');
   const sessionRef = useRef(0);
   const recorderRef = useRef<MicRecorder | null>(null);
   const playbackRef = useRef<Playback | null>(null);
   const abortRef = useRef<AbortController | null>(null);
-  const historyRef = useRef<Content[]>(readSession<Content[]>('jarvis_history', []));
-  // What JARVIS last said and when it finished, to ignore its own voice picked up by the mic
+  const historyRef = useRef<Content[]>(readSession<Content[]>('shaz_history', []));
+  // What Shaz last said and when it finished, to ignore its own voice picked up by the mic
   const lastSpoken = useRef<{ text: string; endedAt: number }>({ text: '', endedAt: 0 });
   const geminiTtsPausedUntil = useRef(0);
   const noticeTimer = useRef<any>(null);
   const startListeningRef = useRef<(mode?: ListenMode) => void>(() => {});
   const passiveFailures = useRef(0);
 
-  const updateStatus = useCallback((s: JarvisStatus) => {
+  const updateStatus = useCallback((s: ShazStatus) => {
     statusRef.current = s;
     setStatus(s);
     if (s !== 'listening') setLiveTranscript('');
@@ -363,18 +364,18 @@ export function useJarvis(apiKey: string, language: JarvisLanguage = 'tr-TR', ro
     noticeTimer.current = setTimeout(() => setNotice(''), 3500);
   }, []);
 
-  const showError = useCallback((kind: JarvisErrorKind, message: string) => {
+  const showError = useCallback((kind: ShazErrorKind, message: string) => {
     setErrorKind(kind);
     setErrorMessage(message);
     updateStatus('error');
-    playJarvisSound('error');
+    playShazSound('error');
   }, [updateStatus]);
 
   const clearError = useCallback(() => { setErrorMessage(''); setErrorKind(null); }, []);
 
   const focusAppWindow = useCallback(() => { ipc()?.send('show-and-focus-window'); }, []);
 
-  /** Cancels whatever JARVIS is doing and starts a new session id. */
+  /** Cancels whatever Shaz is doing and starts a new session id. */
   const haltAll = useCallback(() => {
     sessionRef.current += 1;
     abortRef.current?.abort();
@@ -391,7 +392,7 @@ export function useJarvis(apiKey: string, language: JarvisLanguage = 'tr-TR', ro
   const stopVoiceChat = useCallback(() => {
     haltAll();
     updateStatus('idle');
-    playJarvisSound('stop');
+    playShazSound('stop');
   }, [haltAll, updateStatus]);
 
   /* ---------------- speaking ---------------- */
@@ -402,7 +403,7 @@ export function useJarvis(apiKey: string, language: JarvisLanguage = 'tr-TR', ro
     setAudioLevel(0);
     updateStatus('idle');
     if (live.current.isAlwaysListening && !live.current.isMuted) {
-      // Keep the conversation going: a follow-up right after a reply needs no "Jarvis"
+      // Keep the conversation going: a follow-up right after a reply needs no "Shaz"
       setTimeout(() => {
         if (session === sessionRef.current && statusRef.current === 'idle') startListeningRef.current('followup');
       }, 900);
@@ -455,7 +456,7 @@ export function useJarvis(apiKey: string, language: JarvisLanguage = 'tr-TR', ro
         } catch (e) {
           if (e instanceof GeminiError && e.kind === 'aborted') return;
           if (session !== sessionRef.current) return;
-          console.warn('[JARVIS] Gemini voice unavailable, using neural fallback', e);
+          console.warn('[Shaz] Gemini voice unavailable, using neural fallback', e);
           // Don't wait on a failing HD voice for every reply (free-tier quota is small)
           geminiTtsPausedUntil.current = Date.now() + 10 * 60 * 1000;
         }
@@ -479,7 +480,7 @@ export function useJarvis(apiKey: string, language: JarvisLanguage = 'tr-TR', ro
             return;
           }
         } catch (e) {
-          console.warn('[JARVIS] neural voice failed', e);
+          console.warn('[Shaz] neural voice failed', e);
         }
       }
 
@@ -508,7 +509,7 @@ export function useJarvis(apiKey: string, language: JarvisLanguage = 'tr-TR', ro
     } catch { /* no memory yet */ }
     return live.current.language === 'tr-TR'
       ? [
-          'Sen JARVIS’sin: Windows bilgisayarda çalışan zeki, nazik, hafif esprili ve son derece yetkin bir kişisel asistan.',
+          'Sen Shaz’sın: Windows bilgisayarda çalışan zeki, nazik, hafif esprili ve son derece yetkin bir kişisel asistan.',
           'Yanıtların sesli okunacak: kısa (çoğunlukla 1-2 cümle), doğal ve akıcı Türkçe konuş. Markdown, liste, emoji veya bağlantı kullanma.',
           'Kullanıcıya zaman zaman "efendim" diye hitap edebilirsin. Bilmediğin güncel bilgiler için uydurma; gerekirse web_search ile tarayıcıda aç.',
           'Bilgisayarda bir işlem istenirse (uygulama açma, arama, müzik, hatırlatma, not, dosya, kilit) ilgili aracı çağır ve sonucu tek cümleyle bildir.',
@@ -517,7 +518,7 @@ export function useJarvis(apiKey: string, language: JarvisLanguage = 'tr-TR', ro
           memory ? `Kullanıcı hakkında bildiklerin: ${memory}.` : '',
         ].filter(Boolean).join('\n')
       : [
-          'You are JARVIS: a witty, polite and highly capable personal assistant running on a Windows PC.',
+          'You are Shaz: a witty, polite and highly capable personal assistant running on a Windows PC.',
           'Your replies are spoken aloud: keep them short (usually 1-2 sentences) and natural. No markdown, lists, emoji or links.',
           'You may address the user as "sir". Do not invent current facts; use web_search to open the browser when needed.',
           'When asked to do something on the computer, call the matching tool and confirm in one sentence.',
@@ -529,7 +530,7 @@ export function useJarvis(apiKey: string, language: JarvisLanguage = 'tr-TR', ro
 
   const pushHistory = (c: Content) => {
     historyRef.current = [...historyRef.current, c].slice(-GEMINI_CONFIG.HISTORY_TURNS);
-    writeSession('jarvis_history', historyRef.current);
+    writeSession('shaz_history', historyRef.current);
   };
 
   const handleFailure = useCallback((e: any, session: number) => {
@@ -538,7 +539,7 @@ export function useJarvis(apiKey: string, language: JarvisLanguage = 'tr-TR', ro
       if (e.kind === 'aborted') return;
       showError(e.kind, e.message);
     } else {
-      console.error('[JARVIS]', e);
+      console.error('[Shaz]', e);
       showError('server', e?.message || (tr ? 'Beklenmeyen bir hata oluştu.' : 'Something went wrong.'));
     }
   }, [showError, tr]);
@@ -578,7 +579,7 @@ export function useJarvis(apiKey: string, language: JarvisLanguage = 'tr-TR', ro
           setConversation(prev => [...prev, { role: 'system', content: out }]);
         }
         if (session !== sessionRef.current) return;
-        playJarvisSound('success');
+        playShazSound('success');
 
         if (!reply || outputs.some(o => INFO_TOOLS.has(o.name))) {
           // Let the model phrase the result naturally (needed for notes / status)
@@ -624,7 +625,7 @@ export function useJarvis(apiKey: string, language: JarvisLanguage = 'tr-TR', ro
         const out = await runRoutineAction(a);
         if (out) setConversation(prev => [...prev, { role: 'system', content: out }]);
       }
-      if (r.actions.length) playJarvisSound('success');
+      if (r.actions.length) playShazSound('success');
     })();
     const reply = stripEmoji(r.reply);
     pushHistory({ role: 'user', parts: [{ text: display }] });
@@ -648,7 +649,7 @@ export function useJarvis(apiKey: string, language: JarvisLanguage = 'tr-TR', ro
       temperature: 0,
       maxOutputTokens: 400,
       deadlineMs: 15000,
-      system: 'You are a speech-to-text engine. Transcribe the audio exactly as spoken, in the language spoken (usually Turkish, sometimes English). If the speaker says the assistant\'s name, spell it "Jarvis". Output only the transcript text with normal punctuation. If there is no intelligible speech, output nothing.',
+      system: 'You are a speech-to-text engine. Transcribe the audio exactly as spoken, in the language spoken (usually Turkish, sometimes English). If the speaker says the assistant\'s name, spell it "Shaz". Output only the transcript text with normal punctuation. If there is no intelligible speech, output nothing.',
       contents: [{
         role: 'user',
         parts: [
@@ -661,9 +662,9 @@ export function useJarvis(apiKey: string, language: JarvisLanguage = 'tr-TR', ro
   };
 
   /**
-   * Background loop: a yes/no question ("did someone clearly say Jarvis?") instead of free
+   * Background loop: a yes/no question ("did someone clearly say Shaz?") instead of free
    * transcription. Asking for a transcript with a hint about the name made the model hear
-   * "Hey Jarvis" in noise; without the hint it missed real ones. Returns '' when not woken.
+   * "Hey Shaz" in noise; without the hint it missed real ones. Returns '' when not woken.
    */
   const detectWake = async (wavBase64: string, signal: AbortSignal): Promise<string> => {
     const res = await generate({
@@ -674,7 +675,7 @@ export function useJarvis(apiKey: string, language: JarvisLanguage = 'tr-TR', ro
       temperature: 0,
       maxOutputTokens: 300,
       deadlineMs: 15000,
-      system: 'You detect the wake word of a voice assistant named "Jarvis". Decide whether a person in this recording clearly and deliberately says the name Jarvis, for example "Hey Jarvis", "Jarvis", "Merhaba Jarvis", "Jarvis, müziği aç" (with a Turkish accent it can sound like "Carvis" or "Cervis"). Answer false for noise, music, TV, videos, typing, unclear speech, or speech without that name. If you are not sure, answer false. Respond only with JSON: {"wake": boolean, "transcript": "the exact words spoken in their language, with the name written as Jarvis, or empty"}.',
+      system: 'You detect the wake word of a voice assistant named "Shaz". Decide whether a person in this recording clearly and deliberately says the name Shaz, for example "Hey Shaz", "Shaz", "Merhaba Shaz", "Shaz, müziği aç" (in Turkish it is pronounced and may be written as "Şaz"). Answer false for noise, music, TV, videos, typing, unclear speech, or speech without that name. If you are not sure, answer false. Respond only with JSON: {"wake": boolean, "transcript": "the exact words spoken in their language, with the name written as Shaz, or empty"}.',
       contents: [{
         role: 'user',
         parts: [
@@ -697,8 +698,8 @@ export function useJarvis(apiKey: string, language: JarvisLanguage = 'tr-TR', ro
 
   /**
    * active   – the user tapped or pressed Alt+Space: chime, "Listening…", no wake word needed
-   * followup – right after JARVIS answered (hands-free mode): no chime, no wake word, short wait
-   * passive  – background wake-word loop: silent, status stays idle, only "Jarvis …" is answered
+   * followup – right after Shaz answered (hands-free mode): no chime, no wake word, short wait
+   * passive  – background wake-word loop: silent, status stays idle, only "Shaz …" is answered
    */
   const startListening = useCallback(async (mode: ListenMode = 'active') => {
     const p = live.current;
@@ -717,7 +718,7 @@ export function useJarvis(apiKey: string, language: JarvisLanguage = 'tr-TR', ro
       clearError();
       setLiveTranscript('');
       updateStatus('listening');
-      if (mode === 'active') playJarvisSound('start');
+      if (mode === 'active') playShazSound('start');
     }
 
     const backToWakeLoop = (delay = 0) => {
@@ -737,7 +738,7 @@ export function useJarvis(apiKey: string, language: JarvisLanguage = 'tr-TR', ro
         endSilenceMs: passive ? 900 : 1300,
         noSpeechTimeoutMs: passive ? 30000 : mode === 'followup' ? 6000 : 8000,
         maxDurationMs: passive ? 9000 : 25000,
-        // In the background only clear, deliberate speech wakes JARVIS
+        // In the background only clear, deliberate speech wakes Shaz
         ...(passive ? { minLevel: 0.016, startAfterMs: 160, minSpeechMs: 350 } : {}),
       });
     } catch (e: any) {
@@ -772,7 +773,7 @@ export function useJarvis(apiKey: string, language: JarvisLanguage = 'tr-TR', ro
     if (passive && result.durationMs > 8500) { backToWakeLoop(); return; }
 
     if (!passive) {
-      playJarvisSound('process');
+      playShazSound('process');
       updateStatus('processing');
     }
     const controller = new AbortController();
@@ -808,20 +809,20 @@ export function useJarvis(apiKey: string, language: JarvisLanguage = 'tr-TR', ro
       return;
     }
 
-    // JARVIS hearing itself from the speakers: never treat that as a request
+    // Shaz hearing itself from the speakers: never treat that as a request
     if (Date.now() - lastSpoken.current.endedAt < 20000 && isOwnEcho(text, lastSpoken.current.text)) {
-      console.warn('[JARVIS] ignored own voice:', text);
+      console.warn('[Shaz] ignored own voice:', text);
       backToWakeLoop(400);
       return;
     }
 
-    // In the background the name may also come mid-sentence ("Tamam o zaman Jarvis, ...")
+    // In the background the name may also come mid-sentence ("Tamam o zaman Shaz, ...")
     const { woke, rest } = stripWakeWord(text, passive);
     if (passive) {
       if (!woke) { backToWakeLoop(); return; }
-      // "Hey Jarvis": bring JARVIS up even if its window was closed to the tray
+      // "Hey Shaz": bring Shaz up even if its window was closed to the tray
       focusAppWindow();
-      playJarvisSound('wake');
+      playShazSound('wake');
     }
 
     if (isStopCommand(text)) { stopVoiceChat(); backToWakeLoop(400); return; }
@@ -877,7 +878,7 @@ export function useJarvis(apiKey: string, language: JarvisLanguage = 'tr-TR', ro
   const previewVoice = useCallback(async (engine: VoiceEngine, voice: string) => {
     const session = haltAll();
     updateStatus('processing');
-    const sample = tr ? 'Merhaba efendim, ben JARVIS. Sizin için ne yapabilirim?' : 'Good evening, sir. I am JARVIS. How may I help?';
+    const sample = tr ? 'Merhaba efendim, ben Shaz. Sizin için ne yapabilirim?' : 'Good evening, sir. I am Shaz. How may I help?';
     if (engine === 'gemini') geminiTtsPausedUntil.current = 0;
     await speakText(sample, session, { engine, voice });
   }, [haltAll, speakText, tr, updateStatus]);
@@ -894,7 +895,7 @@ export function useJarvis(apiKey: string, language: JarvisLanguage = 'tr-TR', ro
 
   const clearConversation = useCallback(() => {
     historyRef.current = [];
-    writeSession('jarvis_history', []);
+    writeSession('shaz_history', []);
     setConversation([]);
     setCurrentResponse('');
   }, []);
@@ -916,7 +917,7 @@ export function useJarvis(apiKey: string, language: JarvisLanguage = 'tr-TR', ro
     const next = !live.current.isAlwaysListening;
     live.current.isAlwaysListening = next;
     setIsAlwaysListening(next);
-    localStorage.setItem('jarvis_always_listening', String(next));
+    localStorage.setItem('shaz_always_listening', String(next));
     if (next && statusRef.current === 'idle') setTimeout(() => startListeningRef.current('passive'), 200);
     if (!next && statusRef.current !== 'processing' && statusRef.current !== 'speaking' && (recorderRef.current || statusRef.current === 'listening')) {
       haltAll();
@@ -934,7 +935,7 @@ export function useJarvis(apiKey: string, language: JarvisLanguage = 'tr-TR', ro
   }, [apiKey, isAlwaysListening, isMuted]);
 
   // Keep the visible chat for the whole session, like the model's memory
-  useEffect(() => { writeSession('jarvis_conversation', conversation.slice(-400)); }, [conversation]);
+  useEffect(() => { writeSession('shaz_conversation', conversation.slice(-400)); }, [conversation]);
 
   // Clean up the microphone and audio when the app unmounts
   useEffect(() => () => { haltAll(); }, [haltAll]);
@@ -971,7 +972,7 @@ export function useJarvis(apiKey: string, language: JarvisLanguage = 'tr-TR', ro
     stopVoiceChat,
     sendTextMessage,
     sendImageToGemini,
-    playJarvisSound,
+    playShazSound,
     focusAppWindow,
   };
 }

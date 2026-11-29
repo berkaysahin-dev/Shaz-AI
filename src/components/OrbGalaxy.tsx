@@ -1,19 +1,19 @@
 import { useMemo, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
-import type { JarvisStatus } from '../hooks/useJarvis';
+import type { ShazStatus } from '../hooks/useShaz';
 import { Orb } from './Orb';
 
 // "Galaxy" look: the classic orb (Orb.tsx, unchanged) sits at the heart of a distant spiral
 // galaxy with nebula clouds and a twinkling star field. Settings › Orb style switches back.
 
 interface Props {
-  status: JarvisStatus;
+  status: ShazStatus;
   audioLevel: number;
 }
 
 // core, arms, outer rim — per status
-const PALETTE: Record<JarvisStatus, [string, string, string]> = {
+const PALETTE: Record<ShazStatus, [string, string, string]> = {
   idle: ['#fff1d6', '#6fb8ff', '#9a7bff'],
   listening: ['#e8fbff', '#3fc8ff', '#4f7dff'],
   processing: ['#eafff4', '#3dffb0', '#2fb8ff'],
@@ -96,7 +96,7 @@ const DISK_FRAG = /* glsl */ `
   }
 `;
 
-function SpiralDisk({ status, audio, dust = false }: { status: JarvisStatus; audio: React.MutableRefObject<number>; dust?: boolean }) {
+function SpiralDisk({ status, audio, dust = false }: { status: ShazStatus; audio: React.MutableRefObject<number>; dust?: boolean }) {
   const matRef = useRef<THREE.ShaderMaterial>(null);
   const spin = useRef(0);
   const { gl } = useThree();

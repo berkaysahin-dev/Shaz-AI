@@ -1,11 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 
-// Desktop mini menu: a small capsule that floats over the desktop. It mirrors JARVIS's state
+// Desktop mini menu: a small capsule that floats over the desktop. It mirrors Shaz's state
 // (sent by the main window through the Electron main process), can be dragged anywhere, and
 // has buttons for screen analysis, the microphone and talking.
 
 type Status = 'idle' | 'listening' | 'processing' | 'speaking' | 'error';
-interface JarvisState { status: Status; text?: string; wake?: boolean; muted?: boolean; language?: string }
+interface ShazState { status: Status; text?: string; wake?: boolean; muted?: boolean; language?: string }
 
 const ipc = (): any | null => {
   try { return (window as any).require('electron').ipcRenderer; } catch { return null; }
@@ -14,7 +14,7 @@ const ipc = (): any | null => {
 const DRAG_THRESHOLD = 4;
 
 export function MiniBar() {
-  const [state, setState] = useState<JarvisState>({ status: 'idle', wake: false, muted: false, language: 'tr-TR' });
+  const [state, setState] = useState<ShazState>({ status: 'idle', wake: false, muted: false, language: 'tr-TR' });
   const [level, setLevel] = useState(0);
   const [now, setNow] = useState(() => new Date());
   const [dragging, setDragging] = useState(false);
@@ -24,11 +24,11 @@ export function MiniBar() {
   useEffect(() => {
     const r = ipc();
     if (!r) return;
-    const onState = (_e: any, s: JarvisState) => setState(s);
+    const onState = (_e: any, s: ShazState) => setState(s);
     const onLevel = (_e: any, l: number) => setLevel(l);
-    r.on('jarvis-state', onState);
-    r.on('jarvis-level', onLevel);
-    return () => { r.removeListener('jarvis-state', onState); r.removeListener('jarvis-level', onLevel); };
+    r.on('shaz-state', onState);
+    r.on('shaz-level', onLevel);
+    return () => { r.removeListener('shaz-state', onState); r.removeListener('shaz-level', onLevel); };
   }, []);
 
   useEffect(() => {
@@ -52,7 +52,7 @@ export function MiniBar() {
     return () => ro.disconnect();
   }, []);
 
-  /* Drag anywhere on the capsule to move it; a click without movement opens JARVIS */
+  /* Drag anywhere on the capsule to move it; a click without movement opens Shaz */
   const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
     drag.current = { x: e.screenX, y: e.screenY, moved: false, id: e.pointerId };
@@ -132,7 +132,7 @@ export function MiniBar() {
         </span>
 
         <span className="mini-text">
-          <span className="mini-title">JARVIS</span>
+          <span className="mini-title">Shaz</span>
           {caption && <span className="mini-caption">{caption}</span>}
         </span>
 

@@ -7,7 +7,7 @@ if (!apiKey) {
 }
 
 const body = JSON.stringify({
-  contents: [{ parts: [{ text: 'Hello, JARVIS test connection.' }] }]
+  contents: [{ parts: [{ text: 'Hello, Shaz test connection.' }] }]
 });
 
 async function testModel(model) {

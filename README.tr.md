@@ -1,11 +1,11 @@
-# JARVIS 2.0 — AI Desktop Voice & Vision Assistant
+# Shaz — AI Desktop Voice & Vision Assistant
 
 <p align="center">
   <a href="README.md"><b>English</b></a> | <a href="README.tr.md"><b>Türkçe</b></a>
 </p>
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/berkaysahin-dev/Shaz-Jarvis-AI/main/docs/preview.jpg" alt="JARVIS 2.0 Desktop Interface" width="100%" style="border-radius: 14px; box-shadow: 0 12px 36px rgba(0,0,0,0.6);" />
+  <img src="https://raw.githubusercontent.com/berkaysahin-dev/Shaz-AI/main/docs/preview.jpg" alt="Shaz Desktop Interface" width="100%" style="border-radius: 14px; box-shadow: 0 12px 36px rgba(0,0,0,0.6);" />
 </p>
 
 <p align="center">
@@ -40,16 +40,16 @@
 - **Otomatik Model Seçimi:** API anahtarınızın erişebildiği güncel Flash modellerini otomatik tespit eder; geçersiz anahtar, kota, mikrofon ve bağlantı hatalarını ayrı bildirir.
 
 ### 4. Anında Durdurma ve Araya Girme
-- Konuşurken veya dinlerken *"dur"*, *"sus"*, *"jarvis dur"*, *"sohbeti durdur"*, *"iptal"* diyerek, `Escape` tuşuna basarak veya **[DURDUR]** butonuna tıklayarak işlemi anında kesebilirsiniz.
+- Konuşurken veya dinlerken *"dur"*, *"sus"*, *"shaz dur"*, *"sohbeti durdur"*, *"iptal"* diyerek, `Escape` tuşuna basarak veya **[DURDUR]** butonuna tıklayarak işlemi anında kesebilirsiniz.
 
 ### 5. Sistem İzleme ve Masaüstü Kontrolü
 - **CPU ve RAM Halka Göstergeleri:** Kenar çubuğunda canlı CPU yükü ve bellek kullanımı.
 - **Araç Çağırma:** Uygulama ve klasör açma, Google / YouTube / Haritalar araması, medya ve ses kontrolü, not ve hatırlatıcı yönetimi, dosya arama, ekran ve kamera analizi, bilgisayarı kilitleme.
-- **Özel Sesli Komutlar:** Ayarlar'dan cümlelere özel yanıt ve eylem tanımlama (`"Hey Jarvis"` varsayılan komutuyla birlikte gelir).
+- **Özel Sesli Komutlar:** Ayarlar'dan cümlelere özel yanıt ve eylem tanımlama (`"Hey Shaz"` varsayılan komutuyla birlikte gelir).
 
 ### 6. Mini Menü, Tepsi Modu ve Uyandırma Kelimesi
 - **Masaüstü Mini Menü:** Durum, saat, ekran analizi, mikrofon ve konuş tuşlarını içeren, sürüklenebilir her zaman üstte kapsül.
-- **"Hey Jarvis" ile Uyandırma:** Pencere kapatıldığında JARVIS sistem tepsisinde çalışmaya devam eder ve `"Hey Jarvis"` dediğinizde açılır.
+- **"Hey Shaz" ile Uyandırma:** Pencere kapatıldığında Shaz sistem tepsisinde çalışmaya devam eder ve `"Hey Shaz"` dediğinizde açılır.
 - **Windows ile Başlatma:** Oturum açılışında arka planda başlatma (Ayarlar veya tepsi menüsünden yönetilebilir).
 - **Mobil Uzaktan Erişim (LAN):** Aynı Wi-Fi ağındaki telefondan QR kod ile bağlanıp durum takibi ve komut gönderimi.
 
@@ -70,10 +70,12 @@
 
 ## İndir (Windows)
 
-Güncel sürümü **[Releases](https://github.com/berkaysahin-dev/Shaz-Jarvis-AI/releases/latest)** sayfasından indirebilirsiniz:
+Güncel sürümü **[Releases](https://github.com/berkaysahin-dev/Shaz-AI/releases/latest)** sayfasından indirebilirsiniz:
 
-- **`JARVIS.Setup.x.y.z.exe`**: Başlat menüsü ve masaüstü kısayolu ile kurulum.
-- **`JARVIS.x.y.z.exe`**: Taşınabilir sürüm, kurulum gerektirmez.
+- **`Shaz.Setup.x.y.z.exe`**: Başlat menüsü ve masaüstü kısayolu ile kurulum.
+- **`Shaz.x.y.z.exe`**: Taşınabilir sürüm, kurulum gerektirmez.
+
+2.2.x veya daha eski bir sürümden geçiyorsanız: önce eski uygulamayı Windows Ayarlar › Uygulamalar’dan kaldırın, ardından API anahtarınızı yeniden girin (eski uygulamanın ayarları taşınmaz).
 
 İlk açılışta Ayarlar'dan kendi ücretsiz [Google Gemini API anahtarınızı](https://aistudio.google.com/apikey) girin. Anahtar yalnızca bilgisayarınızda saklanır.  
 Uygulama henüz dijital olarak imzalı olmadığı için Windows SmartScreen uyarısı çıkarsa **Ek bilgi › Yine de çalıştır** seçeneğini kullanın.
@@ -88,8 +90,8 @@ Uygulama henüz dijital olarak imzalı olmadığı için Windows SmartScreen uya
 
 1. Depoyu klonlayın:
    ```bash
-   git clone https://github.com/berkaysahin-dev/Shaz-Jarvis-AI.git
-   cd Shaz-Jarvis-AI
+   git clone https://github.com/berkaysahin-dev/Shaz-AI.git
+   cd Shaz-AI
    ```
 
 2. Bağımlılıkları yükleyin:
@@ -114,7 +116,7 @@ Uygulama henüz dijital olarak imzalı olmadığı için Windows SmartScreen uya
 
 ## Yapılandırma
 
-1. JARVIS'i açın.
+1. Shaz'ı açın.
 2. Kenar çubuğundan **Ayarlar** bölümüne girin.
 3. **Google Gemini API Anahtarınızı** yapıştırıp kaydedin.
 
@@ -123,7 +125,7 @@ Uygulama henüz dijital olarak imzalı olmadığı için Windows SmartScreen uya
 ## Geliştirici
 
 **[Shaz Agency](https://shazagency.com)**  
-Depo: [github.com/berkaysahin-dev/Shaz-Jarvis-AI](https://github.com/berkaysahin-dev/Shaz-Jarvis-AI)
+Depo: [github.com/berkaysahin-dev/Shaz-AI](https://github.com/berkaysahin-dev/Shaz-AI)
 
 ## Lisans
 

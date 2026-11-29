@@ -1,15 +1,15 @@
 import { useRef, useMemo } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
-import type { JarvisStatus } from '../hooks/useJarvis';
+import type { ShazStatus } from '../hooks/useShaz';
 
 interface OrbProps {
-  status: JarvisStatus;
+  status: ShazStatus;
   audioLevel: number;
 }
 
 // High-Luminance Futuristic Status Color Palette (Zero Dark/Black Surfaces)
-const statusColors: Record<JarvisStatus, {
+const statusColors: Record<ShazStatus, {
   primary: THREE.Color;
   secondary: THREE.Color;
   accent: THREE.Color;
@@ -122,7 +122,7 @@ const HOLO_FRAGMENT_SHADER = `
 `;
 
 // 1. Concentric Gyroscope & FUI Rings with Orbiting Photon Satellites
-function GyroscopeRings({ status, audioLevel }: { status: JarvisStatus; audioLevel: number }) {
+function GyroscopeRings({ status, audioLevel }: { status: ShazStatus; audioLevel: number }) {
   const ring1Ref = useRef<THREE.Group>(null);
   const ring2Ref = useRef<THREE.Group>(null);
   const ring3Ref = useRef<THREE.Group>(null);
@@ -209,7 +209,7 @@ function GyroscopeRings({ status, audioLevel }: { status: JarvisStatus; audioLev
 }
 
 // 2. 360-Degree Radial Audio Reactive Equalizer Bars
-function RadialEqualizer({ status, audioLevel }: { status: JarvisStatus; audioLevel: number }) {
+function RadialEqualizer({ status, audioLevel }: { status: ShazStatus; audioLevel: number }) {
   const barsCount = 64;
   const barsRef = useRef<THREE.InstancedMesh>(null);
   const colors = statusColors[status] || statusColors.idle;
@@ -254,7 +254,7 @@ function RadialEqualizer({ status, audioLevel }: { status: JarvisStatus; audioLe
 }
 
 // 3. Swirling Quantum Nebula Particle Cloud
-function QuantumParticleSwarm({ status, audioLevel }: { status: JarvisStatus; audioLevel: number }) {
+function QuantumParticleSwarm({ status, audioLevel }: { status: ShazStatus; audioLevel: number }) {
   const count = 1200;
   const pointsRef = useRef<THREE.Points>(null);
   const colors = statusColors[status] || statusColors.idle;
