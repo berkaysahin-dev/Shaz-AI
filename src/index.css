@@ -1911,8 +1911,8 @@ html.is-mini #app {
   width: 10px;
   height: 10px;
   border-radius: 50%;
-  background: radial-gradient(circle at 35% 35%, #9ff3ff, #1e9bd7 60%, #0b4a7a);
-  box-shadow: 0 0 6px rgba(80, 200, 255, 0.5);
+  background: radial-gradient(circle at 35% 35%, #ffffff, #e8e8ed 60%, #b8b8c0);
+  box-shadow: 0 0 6px rgba(255, 255, 255, 0.45);
   opacity: 0.7;
 }
 
@@ -1922,8 +1922,8 @@ html.is-mini #app {
 }
 
 @keyframes miniBreath {
-  0%, 100% { box-shadow: 0 0 4px rgba(80, 200, 255, 0.35); }
-  50% { box-shadow: 0 0 10px rgba(80, 200, 255, 0.85); }
+  0%, 100% { box-shadow: 0 0 4px rgba(255, 255, 255, 0.3); }
+  50% { box-shadow: 0 0 10px rgba(255, 255, 255, 0.8); }
 }
 
 .mini-pill.error .mini-orb {
@@ -1942,7 +1942,7 @@ html.is-mini #app {
 .mini-wave i {
   width: 2.5px;
   border-radius: 2px;
-  background: var(--blue);
+  background: #fff;
   transition: height 90ms linear;
 }
 
@@ -2046,12 +2046,12 @@ html.is-mini #app {
 }
 
 .mini-btn.talk:not(.stop) {
-  background: var(--blue);
-  color: #fff;
+  background: #fff;
+  color: #000;
 }
 
 .mini-btn.talk:not(.stop):hover {
-  background: var(--blue-hover);
+  background: #e5e5ea;
 }
 
 .mini-btn.muted {
