@@ -1,4 +1,4 @@
-import type { Routine, RoutineAction, RoutineActionType } from '../hooks/useJarvis';
+import type { Routine, RoutineAction, RoutineActionType } from '../hooks/useShaz';
 
 // Editor for custom commands: "when I say X, reply Y and do Z".
 
@@ -102,7 +102,7 @@ export function RoutinesEditor({ routines, onChange, onTry, language }: Props) {
                   aria-checked={wakeOnly}
                   className={wakeOnly ? 'selected' : ''}
                   onClick={() => update(r.id, { trigger: '' })}
-                >{t('Sadece “Hey Jarvis”', 'Just “Hey Jarvis”')}</button>
+                >{t('Sadece “Hey Shaz”', 'Just “Hey Shaz”')}</button>
                 <button
                   role="radio"
                   aria-checked={!wakeOnly}
@@ -137,7 +137,7 @@ export function RoutinesEditor({ routines, onChange, onTry, language }: Props) {
             )}
 
             <div className="group-row stack">
-              <span className="routine-label">{t('JARVIS ne desin?', 'JARVIS says')}</span>
+              <span className="routine-label">{t('Shaz ne desin?', 'Shaz says')}</span>
               <input
                 className="text-field"
                 value={r.reply}

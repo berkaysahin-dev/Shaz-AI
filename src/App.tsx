@@ -5,8 +5,8 @@ import { Canvas } from '@react-three/fiber';
 import { Orb } from './components/Orb';
 import { OrbGalaxy } from './components/OrbGalaxy';
 import { RoutinesEditor, DEFAULT_ROUTINES } from './components/RoutinesEditor';
-import type { Routine } from './hooks/useJarvis';
-import { useJarvis, playJarvisSound, GEMINI_VOICES, EDGE_VOICES, type JarvisLanguage, type VoiceEngine } from './hooks/useJarvis';
+import type { Routine } from './hooks/useShaz';
+import { useShaz, playShazSound, GEMINI_VOICES, EDGE_VOICES, type ShazLanguage, type VoiceEngine } from './hooks/useShaz';
 
 // Viewport width, for the few layout decisions CSS can't make (animated panel width)
 function useViewportWidth() {
@@ -70,28 +70,28 @@ function Gauge({ value, label, detail }: { value: number; label: string; detail:
 
 export function App() {
   // Read persisted settings synchronously so the setup sheet never flashes on launch
-  const [apiKey, setApiKey] = useState(() => localStorage.getItem('jarvis_api_key') || '');
-  const [language, setLanguage] = useState<JarvisLanguage>(() => (localStorage.getItem('jarvis_language') as JarvisLanguage) || 'tr-TR');
-  const [showSettings, setShowSettings] = useState(() => !localStorage.getItem('jarvis_api_key'));
-  const [hasSavedKey, setHasSavedKey] = useState(() => !!localStorage.getItem('jarvis_api_key'));
+  const [apiKey, setApiKey] = useState(() => localStorage.getItem('shaz_api_key') || '');
+  const [language, setLanguage] = useState<ShazLanguage>(() => (localStorage.getItem('shaz_language') as ShazLanguage) || 'tr-TR');
+  const [showSettings, setShowSettings] = useState(() => !localStorage.getItem('shaz_api_key'));
+  const [hasSavedKey, setHasSavedKey] = useState(() => !!localStorage.getItem('shaz_api_key'));
   const [showQR, setShowQR] = useState(false);
   const [showCamera, setShowCamera] = useState(false);
   const [showNotes, setShowNotes] = useState(false);
   const [showRoutines, setShowRoutines] = useState(false);
-  // Custom commands ("Hey Jarvis" → greet and open Brave, …), kept on this device
+  // Custom commands ("Hey Shaz" → greet and open Brave, …), kept on this device
   const [routines, setRoutines] = useState<Routine[]>(() => {
     try {
-      const saved = localStorage.getItem('jarvis_routines');
+      const saved = localStorage.getItem('shaz_routines');
       if (saved) return JSON.parse(saved);
     } catch { /* corrupt value: fall back to the example */ }
     return DEFAULT_ROUTINES;
   });
   useEffect(() => {
-    try { localStorage.setItem('jarvis_routines', JSON.stringify(routines)); } catch { /* storage full */ }
+    try { localStorage.setItem('shaz_routines', JSON.stringify(routines)); } catch { /* storage full */ }
   }, [routines]);
   // Orb look: the new galaxy, or the original ("classic") one kept as a fallback
-  const [orbStyle, setOrbStyleState] = useState<'galaxy' | 'classic'>(() => (localStorage.getItem('jarvis_orb_style') === 'classic' ? 'classic' : 'galaxy'));
-  const setOrbStyle = (v: 'galaxy' | 'classic') => { setOrbStyleState(v); localStorage.setItem('jarvis_orb_style', v); };
+  const [orbStyle, setOrbStyleState] = useState<'galaxy' | 'classic'>(() => (localStorage.getItem('shaz_orb_style') === 'classic' ? 'classic' : 'galaxy'));
+  const setOrbStyle = (v: 'galaxy' | 'classic') => { setOrbStyleState(v); localStorage.setItem('shaz_orb_style', v); };
   const [showChat, setShowChat] = useState(() => window.innerWidth >= 1100);
   const [showSidebar, setShowSidebar] = useState(false);
   const [connTest, setConnTest] = useState<{ state: 'idle' | 'testing' | 'ok' | 'fail'; message: string }>({ state: 'idle', message: '' });
@@ -148,7 +148,7 @@ export function App() {
     stopVoiceChat,
     sendTextMessage,
     sendImageToGemini
-  } = useJarvis(apiKey, language, routines);
+  } = useShaz(apiKey, language, routines);
 
   const statusRef = useRef(status);
   statusRef.current = status;
@@ -201,18 +201,18 @@ export function App() {
         
         const handleMobileCmd = (_event: any, data: any) => {
           if (data && data.text) {
-            console.log('[JARVIS Mobile Command Received]:', data.text);
+            console.log('[Shaz Mobile Command Received]:', data.text);
             sendTextMessage(data.text);
           }
         };
 
         const handleTriggerListening = () => {
-          console.log('[JARVIS Global Hotkey Alt+Space Triggered]');
+          console.log('[Shaz Global Hotkey Alt+Space Triggered]');
           startListening();
         };
 
         const handleReminderTriggered = (_event: any, data: any) => {
-          console.log('[JARVIS Reminder Triggered]:', data);
+          console.log('[Shaz Reminder Triggered]:', data);
         };
 
         // Mic button on the desktop mini menu: talk / finish / stop without opening the window
@@ -265,11 +265,11 @@ export function App() {
     if (s) setAppSettings(s);
   };
 
-  // Mirror JARVIS's state to the desktop mini menu
+  // Mirror Shaz's state to the desktop mini menu
   useEffect(() => {
     const r = (window as any).require?.('electron')?.ipcRenderer;
     if (!r) return;
-    r.send('jarvis-state', {
+    r.send('shaz-state', {
       status,
       text: status === 'listening' ? liveTranscript : status === 'speaking' ? currentResponse : status === 'error' ? errorTitle() : notice,
       wake: isAlwaysListening && !isMuted,
@@ -287,7 +287,7 @@ export function App() {
     const now = performance.now();
     if (now - lastLevelSent.current < 80) return;
     lastLevelSent.current = now;
-    (window as any).require?.('electron')?.ipcRenderer?.send('jarvis-level', audioLevel);
+    (window as any).require?.('electron')?.ipcRenderer?.send('shaz-level', audioLevel);
   }, [audioLevel, status]);
 
   const openExternalLink = (url: string) => {
@@ -304,16 +304,16 @@ export function App() {
   const handleSaveSettings = () => {
     setApiKey(apiKey.trim());
     setConnTest({ state: 'idle', message: '' });
-    localStorage.setItem('jarvis_api_key', apiKey.trim());
-    localStorage.setItem('jarvis_language', language);
+    localStorage.setItem('shaz_api_key', apiKey.trim());
+    localStorage.setItem('shaz_language', language);
     setHasSavedKey(!!apiKey.trim());
     setShowSettings(false);
   };
 
   // Dismiss settings without saving: restore what is persisted
   const handleCloseSettings = () => {
-    setApiKey(localStorage.getItem('jarvis_api_key') || '');
-    setLanguage((localStorage.getItem('jarvis_language') as JarvisLanguage | null) || 'tr-TR');
+    setApiKey(localStorage.getItem('shaz_api_key') || '');
+    setLanguage((localStorage.getItem('shaz_language') as ShazLanguage | null) || 'tr-TR');
     setShowSettings(false);
   };
 
@@ -390,7 +390,7 @@ export function App() {
             'This is the screen I am looking at right now. Describe it in at most 2-3 short sentences; if you see an error or problem, say how to fix it.'
           ), '[[screen]]');
         } else {
-          playJarvisSound('error');
+          playShazSound('error');
         }
       } catch (e) {
         console.error('Screen capture error:', e);
@@ -583,7 +583,7 @@ export function App() {
     <div className="app-container">
       {/* Window chrome */}
       <div className="titlebar">
-        <div className="titlebar-title">JARVIS</div>
+        <div className="titlebar-title">Shaz</div>
         <div className="titlebar-controls">
           <button className="titlebar-btn" aria-label={t('Küçült', 'Minimize')} onClick={() => handleWindowControl('minimize')}>
             <svg width="10" height="10" viewBox="0 0 10 10"><line x1="0" y1="5" x2="10" y2="5" stroke="currentColor" strokeWidth="1" /></svg>
@@ -715,7 +715,7 @@ export function App() {
             <button
               className={`tool-btn ${isAlwaysListening ? 'on' : ''}`}
               onClick={toggleAlwaysListening}
-              data-tip={isAlwaysListening ? t('“Hey Jarvis” açık', '“Hey Jarvis” on') : t('“Hey Jarvis” ile uyandır', 'Wake with “Hey Jarvis”')}
+              data-tip={isAlwaysListening ? t('“Hey Shaz” açık', '“Hey Shaz” on') : t('“Hey Shaz” ile uyandır', 'Wake with “Hey Shaz”')}
               aria-pressed={isAlwaysListening}
               aria-label={t('Sürekli dinleme', 'Always listening')}
             >
@@ -842,7 +842,7 @@ export function App() {
                 )}
               </motion.div>
               <div className="stage-hint" style={{ visibility: isAlwaysListening && status === 'idle' ? 'visible' : 'hidden' }}>
-                {t('“Hey Jarvis” demeniz yeterli', 'Just say “Hey Jarvis”')}
+                {t('“Hey Shaz” demeniz yeterli', 'Just say “Hey Shaz”')}
               </div>
             </div>
           </div>
@@ -932,7 +932,7 @@ export function App() {
                     <input
                       type="text"
                       className="chat-input"
-                      placeholder={t('JARVIS’e yazın', 'Message JARVIS')}
+                      placeholder={t('Shaz’a yazın', 'Message Shaz')}
                       value={textInput}
                       onChange={(e) => setTextInput(e.target.value)}
                       onKeyDown={(e) => e.key === 'Enter' && handleSendText()}
@@ -1006,7 +1006,7 @@ export function App() {
         <div className="sheet-header">
           <div>
             <h2 className="sheet-title">{t('Kamerayla Analiz', 'Camera Analysis')}</h2>
-            <p className="sheet-subtitle">{t('Görüntüyü yakalayın, JARVIS ne gördüğünü anlatsın.', 'Capture a frame and JARVIS will describe what it sees.')}</p>
+            <p className="sheet-subtitle">{t('Görüntüyü yakalayın, Shaz ne gördüğünü anlatsın.', 'Capture a frame and Shaz will describe what it sees.')}</p>
           </div>
         </div>
         <div className="camera-frame">
@@ -1044,7 +1044,7 @@ export function App() {
           <div>
             <h2 className="sheet-title">{t('Özel Komutlar', 'Custom Commands')}</h2>
             <p className="sheet-subtitle">
-              {t('Bir cümle söylediğinizde JARVIS’in ne diyeceğini ve ne yapacağını belirleyin. Değişiklikler hemen kaydedilir.', 'Choose what JARVIS says and does when you say a phrase. Changes are saved right away.')}
+              {t('Bir cümle söylediğinizde Shaz’ın ne diyeceğini ve ne yapacağını belirleyin. Değişiklikler hemen kaydedilir.', 'Choose what Shaz says and does when you say a phrase. Changes are saved right away.')}
             </p>
           </div>
           <button className="btn btn-plain" onClick={() => setShowRoutines(false)}>{t('Bitti', 'Done')}</button>
@@ -1053,7 +1053,7 @@ export function App() {
           routines={routines}
           onChange={setRoutines}
           language={language}
-          onTry={(r) => { setShowRoutines(false); sendTextMessage(r.trigger.trim() ? r.trigger.trim() : 'Hey Jarvis'); }}
+          onTry={(r) => { setShowRoutines(false); sendTextMessage(r.trigger.trim() ? r.trigger.trim() : 'Hey Shaz'); }}
         />
       </Sheet>
 
@@ -1061,7 +1061,7 @@ export function App() {
       <Sheet open={showSettings} onClose={handleCloseSettings} width={460}>
         <div className="sheet-header">
           <div>
-            <h2 className="sheet-title">{hasSavedKey ? t('Ayarlar', 'Settings') : t('JARVIS’e Hoş Geldiniz', 'Welcome to JARVIS')}</h2>
+            <h2 className="sheet-title">{hasSavedKey ? t('Ayarlar', 'Settings') : t('Shaz’a Hoş Geldiniz', 'Welcome to Shaz')}</h2>
             <p className="sheet-subtitle">
               {hasSavedKey
                 ? t('Asistanınızın bağlantısını ve sesini ayarlayın.', 'Adjust your assistant’s connection and voice.')
@@ -1111,7 +1111,7 @@ export function App() {
             <Segmented
               id="lang"
               value={language}
-              onChange={(v) => setLanguage(v as JarvisLanguage)}
+              onChange={(v) => setLanguage(v as ShazLanguage)}
               options={[{ value: 'tr-TR', label: 'Türkçe' }, { value: 'en-US', label: 'English' }]}
             />
           </div>
@@ -1139,14 +1139,14 @@ export function App() {
           </div>
         </div>
         <div className="group-footnote">
-          {t('Örn. “Hey Jarvis” dediğinizde “Merhaba efendim, hoş geldiniz” deyip Brave’i açsın.', 'E.g. when you say “Hey Jarvis”, greet you and open Brave.')}
+          {t('Örn. “Hey Shaz” dediğinizde “Merhaba efendim, hoş geldiniz” deyip Brave’i açsın.', 'E.g. when you say “Hey Shaz”, greet you and open Brave.')}
         </div>
 
         <div className="group-label" style={{ marginTop: 16 }}>{t('Arka Plan', 'Background')}</div>
         <div className="group">
           <div className="group-row">
-            <span>{t('“Hey Jarvis” ile uyandır', 'Wake with “Hey Jarvis”')}</span>
-            <Switch checked={isAlwaysListening} onChange={toggleAlwaysListening} label={t('“Hey Jarvis” ile uyandır', 'Wake with “Hey Jarvis”')} />
+            <span>{t('“Hey Shaz” ile uyandır', 'Wake with “Hey Shaz”')}</span>
+            <Switch checked={isAlwaysListening} onChange={toggleAlwaysListening} label={t('“Hey Shaz” ile uyandır', 'Wake with “Hey Shaz”')} />
           </div>
           {isElectronApp && (
             <>
@@ -1168,8 +1168,8 @@ export function App() {
         </div>
         <div className="group-footnote">
           {t(
-            'Pencereyi kapatınca JARVIS tepside çalışmaya devam eder; “Hey Jarvis” dediğinizde açılır. Arka planda yalnızca kısa konuşmalar uyanma kelimesi için Gemini’ye gönderilir.',
-            'Closing the window keeps JARVIS in the tray; say “Hey Jarvis” to bring it back. In the background only short utterances are sent to Gemini to check for the wake word.'
+            'Pencereyi kapatınca Shaz tepside çalışmaya devam eder; “Hey Shaz” dediğinizde açılır. Arka planda yalnızca kısa konuşmalar uyanma kelimesi için Gemini’ye gönderilir.',
+            'Closing the window keeps Shaz in the tray; say “Hey Shaz” to bring it back. In the background only short utterances are sent to Gemini to check for the wake word.'
           )}
         </div>
 
@@ -1224,7 +1224,7 @@ export function App() {
         </div>
         <div className="group-footnote">
           {voiceEngine === 'gemini'
-            ? t('Gemini HD stüdyo kalitesinde, en doğal sestir. Kota dolarsa JARVIS otomatik olarak hızlı sese geçer.', 'Gemini HD is the most natural, studio-quality voice. If its quota runs out JARVIS switches to the fast voice automatically.')
+            ? t('Gemini HD stüdyo kalitesinde, en doğal sestir. Kota dolarsa Shaz otomatik olarak hızlı sese geçer.', 'Gemini HD is the most natural, studio-quality voice. If its quota runs out Shaz switches to the fast voice automatically.')
             : t('Hızlı ses, Microsoft nöral sesleriyle anında yanıt verir.', 'The fast voice answers instantly using Microsoft neural voices.')}
         </div>
 

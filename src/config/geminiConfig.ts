@@ -1,5 +1,5 @@
 export const GEMINI_CONFIG = {
-  // Used only when the model list can't be fetched. Normally JARVIS asks the API which
+  // Used only when the model list can't be fetched. Normally Shaz asks the API which
   // models this key can use and picks the newest fast "flash" model automatically,
   // so retired model names no longer break the assistant.
   MODELS: [
@@ -16,7 +16,7 @@ export const GEMINI_CONFIG = {
   TOTAL_DEADLINE_MS: 25000,
   TTS_TIMEOUT_MS: 15000,
   DISCOVERY_TIMEOUT_MS: 4000,
-  // Messages of context sent with every request: the whole conversation since JARVIS was
+  // Messages of context sent with every request: the whole conversation since Shaz was
   // opened (kept until it quits), capped only as a safety net for very long sessions
   HISTORY_TURNS: 400,
 };

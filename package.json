@@ -1,20 +1,20 @@
 {
-  "name": "vision-jarvis",
+  "name": "shaz-ai",
   "version": "2.2.1",
   "private": false,
-  "description": "JARVIS 2.0 - Native Desktop AI Voice & Vision Assistant powered by Google Gemini and Shaz Agency",
+  "description": "Shaz - Native Desktop AI Voice & Vision Assistant powered by Google Gemini and Shaz Agency",
   "author": "Berkay Şahin <berkay@shazagency.com> (https://shazagency.com)",
   "license": "MIT",
   "homepage": "https://shazagency.com",
   "repository": {
     "type": "git",
-    "url": "https://github.com/berkaysahin-dev/Shaz-Jarvis-AI.git"
+    "url": "https://github.com/berkaysahin-dev/Shaz-AI.git"
   },
   "bugs": {
-    "url": "https://github.com/berkaysahin-dev/Shaz-Jarvis-AI/issues"
+    "url": "https://github.com/berkaysahin-dev/Shaz-AI/issues"
   },
   "keywords": [
-    "jarvis",
+    "shaz",
     "ai",
     "gemini",
     "voice-assistant",
@@ -35,8 +35,8 @@
     "build:exe": "npm run build && electron-builder"
   },
   "build": {
-    "appId": "com.vision.jarvis",
-    "productName": "JARVIS",
+    "appId": "com.shazagency.shaz",
+    "productName": "Shaz",
     "directories": {
       "output": "dist-electron"
     },
@@ -45,7 +45,7 @@
       "icon": "electron/icon.ico"
     },
     "portable": {
-      "unpackDirName": "JARVIS"
+      "unpackDirName": "Shaz"
     },
     "nsis": {
       "oneClick": false,

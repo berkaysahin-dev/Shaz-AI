@@ -34,7 +34,7 @@ sampleCpu();
 setInterval(sampleCpu, 1000).unref();
 // Cryptographically random per-session token. Every request to the LAN
 // remote server must carry it, otherwise anyone on the same network (or any
-// web page open in a local browser) could send commands to JARVIS.
+// web page open in a local browser) could send commands to Shaz.
 const qrToken = crypto.randomBytes(16).toString('hex');
 const PORT = 3001;
 const MAX_BODY_BYTES = 4 * 1024;
@@ -64,7 +64,7 @@ const server = http.createServer((req, res) => {
 
   if (!isValidToken(token)) {
     res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
-    res.end('Forbidden: scan the QR code shown in the JARVIS desktop app.');
+    res.end('Forbidden: scan the QR code shown in the Shaz desktop app.');
     return;
   }
 
@@ -114,7 +114,7 @@ const server = http.createServer((req, res) => {
     <head>
       <meta charset="UTF-8">
       <meta name="viewport" content="width=device-width, initial-scale=1.0">
-      <title>JARVIS Mobile Remote</title>
+      <title>Shaz Mobile Remote</title>
       <style>
         body { margin: 0; background: #0a0a0c; color: white; font-family: -apple-system, sans-serif; display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; text-align: center; padding: 20px; box-sizing: border-box; }
         .card { background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.1); padding: 30px; border-radius: 24px; backdrop-filter: blur(20px); width: 100%; max-width: 360px; }
@@ -127,7 +127,7 @@ const server = http.createServer((req, res) => {
     </head>
     <body>
       <div class="card">
-        <h1>JARVIS</h1>
+        <h1>Shaz</h1>
         <p>Telefondan Komut Gönder</p>
         <input type="text" id="cmd" placeholder="Komut yazın (örn: Merhaba)" />
         <button onclick="sendCmd()">Gönder</button>
@@ -154,7 +154,7 @@ const server = http.createServer((req, res) => {
 });
 
 // Started on demand (Connect Phone), not at launch: opening a network port at startup
-// made Windows Firewall ask for permission every time JARVIS was opened.
+// made Windows Firewall ask for permission every time Shaz was opened.
 let mobileServerReady = null;
 function ensureMobileServer() {
   if (!mobileServerReady) {
@@ -180,7 +180,7 @@ function ensureMobileServer() {
 const fs = require('fs');
 const startHidden = process.argv.includes('--hidden');
 let appSettings = { openAtLogin: true, miniBar: true, hideNoticeShown: false };
-const settingsFile = () => path.join(app.getPath('userData'), 'jarvis_settings.json');
+const settingsFile = () => path.join(app.getPath('userData'), 'shaz_settings.json');
 
 function loadAppSettings() {
   try { Object.assign(appSettings, JSON.parse(fs.readFileSync(settingsFile(), 'utf-8'))); } catch { /* first run */ }
@@ -190,7 +190,7 @@ function saveAppSettings() {
   try { fs.writeFileSync(settingsFile(), JSON.stringify(appSettings, null, 2)); } catch (e) { console.warn('[Settings]', e.message); }
 }
 
-// Start with Windows (hidden in the tray) so "Hey Jarvis" works right after boot
+// Start with Windows (hidden in the tray) so "Hey Shaz" works right after boot
 function applyLoginItem() {
   if (!app.isPackaged) return; // dev runs would register electron.exe itself
   // A portable build runs from a temp copy; register the exe the user actually has
@@ -201,13 +201,13 @@ function applyLoginItem() {
   // the Startup folder, which is honoured reliably. A second copy started by both just exits.
   try {
     const { shell } = require('electron');
-    const lnk = path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup', 'JARVIS.lnk');
+    const lnk = path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup', 'Shaz.lnk');
     if (on) {
       shell.writeShortcutLink(lnk, 'create', {
         target: exe,
         args: '--hidden',
         cwd: path.dirname(exe),
-        description: 'JARVIS',
+        description: 'Shaz',
         icon: exe,
         iconIndex: 0,
       });
@@ -275,7 +275,7 @@ const APP_COMMANDS = [
 
 let miniWindow = null;
 let miniSize = { width: 300, height: 40 };
-let lastJarvisState = null;
+let lastShazState = null;
 
 // The menu's position is kept as its top-center point, so it stays put while its width changes
 function placeMini() {
@@ -333,7 +333,7 @@ function createMiniBar() {
   if (isDev) miniWindow.loadURL('https://localhost:5173/#mini');
   else miniWindow.loadFile(path.join(__dirname, '../dist/index.html'), { hash: 'mini' });
   miniWindow.webContents.on('did-finish-load', () => {
-    if (lastJarvisState) miniWindow.webContents.send('jarvis-state', lastJarvisState);
+    if (lastShazState) miniWindow.webContents.send('shaz-state', lastShazState);
   });
   miniWindow.once('ready-to-show', () => { placeMini(); miniWindow.showInactive(); });
   miniWindow.on('closed', () => { miniWindow = null; });
@@ -370,7 +370,7 @@ function refreshTrayMenu() {
 function trayTemplate() {
   return [
       {
-        label: 'JARVIS’i Aç',
+        label: 'Shaz’ı Aç',
         click: () => bringWindowToFront()
       },
       {
@@ -422,7 +422,7 @@ function trayTemplate() {
 function createTray() {
   try {
     tray = new Tray(path.join(__dirname, 'icon.ico'));
-    tray.setToolTip('JARVIS — “Hey Jarvis” deyin');
+    tray.setToolTip('Shaz — “Hey Shaz” deyin');
     refreshTrayMenu();
     tray.on('click', () => {
       bringWindowToFront();
@@ -453,7 +453,7 @@ function createWindow() {
       contextIsolation: false,
       webSecurity: false,
       backgroundThrottling: false,
-      // The window is often hidden (tray, "Hey Jarvis", mini menu): audio must start
+      // The window is often hidden (tray, "Hey Shaz", mini menu): audio must start
       // without a click inside it, or the mic and voice stay silently suspended
       autoplayPolicy: 'no-user-gesture-required',
     },
@@ -462,12 +462,12 @@ function createWindow() {
     show: false,
   });
 
-  // Started with Windows: stay in the tray and keep listening for "Hey Jarvis"
+  // Started with Windows: stay in the tray and keep listening for "Hey Shaz"
   mainWindow.once('ready-to-show', () => {
     if (!startHidden) bringWindowToFront();
   });
 
-  // Closing the window keeps JARVIS running in the tray, so the wake word still works
+  // Closing the window keeps Shaz running in the tray, so the wake word still works
   mainWindow.on('close', (e) => {
     if (app.isQuitting) return;
     e.preventDefault();
@@ -478,8 +478,8 @@ function createWindow() {
       try {
         const { Notification } = require('electron');
         new Notification({
-          title: 'JARVIS arka planda çalışıyor',
-          body: '“Hey Jarvis” deyin ya da Alt+Space’e basın. Tamamen kapatmak için tepsi simgesinden Çıkış’ı seçin.',
+          title: 'Shaz arka planda çalışıyor',
+          body: '“Hey Shaz” deyin ya da Alt+Space’e basın. Tamamen kapatmak için tepsi simgesinden Çıkış’ı seçin.',
         }).show();
       } catch { /* notifications unavailable */ }
     }
@@ -508,12 +508,12 @@ function createWindow() {
   ipcMain.on('show-and-focus-window', () => bringWindowToFront());
 
   // Status from the main page, mirrored by the desktop mini menu
-  ipcMain.on('jarvis-state', (_e, state) => {
-    lastJarvisState = state;
-    if (miniWindow && !miniWindow.isDestroyed()) miniWindow.webContents.send('jarvis-state', state);
+  ipcMain.on('shaz-state', (_e, state) => {
+    lastShazState = state;
+    if (miniWindow && !miniWindow.isDestroyed()) miniWindow.webContents.send('shaz-state', state);
   });
-  ipcMain.on('jarvis-level', (_e, level) => {
-    if (miniWindow && !miniWindow.isDestroyed()) miniWindow.webContents.send('jarvis-level', level);
+  ipcMain.on('shaz-level', (_e, level) => {
+    if (miniWindow && !miniWindow.isDestroyed()) miniWindow.webContents.send('shaz-level', level);
   });
   ipcMain.on('mini-action', (_e, action) => {
     if (action === 'open') bringWindowToFront();
@@ -603,7 +603,7 @@ function createWindow() {
   });
 
   // Local Memory Path
-  const memoryPath = path.join(app.getPath('userData'), 'jarvis_memory.json');
+  const memoryPath = path.join(app.getPath('userData'), 'shaz_memory.json');
 
   // Tool Execution IPC Handler
   ipcMain.handle('execute-tool', async (event, { name, args }) => {
@@ -651,7 +651,7 @@ function createWindow() {
       }
       if (!isInstalled(match)) {
         if (match.browser) {
-          // e.g. the "Hey Jarvis -> open Brave" command on a PC without Brave
+          // e.g. the "Hey Shaz -> open Brave" command on a PC without Brave
           await require('electron').shell.openExternal('https://www.google.com');
           return `${match.label} yüklü değil; varsayılan tarayıcı açıldı.`;
         }
@@ -761,7 +761,7 @@ function createWindow() {
         const { Notification } = require('electron');
         if (Notification.isSupported()) {
           new Notification({
-            title: 'JARVIS Hatırlatma',
+            title: 'Shaz Hatırlatma',
             body: title
           }).show();
         }
@@ -794,7 +794,7 @@ function createWindow() {
     }
 
     if (name === 'save_note') {
-      const notesPath = path.join(app.getPath('userData'), 'jarvis_notes.json');
+      const notesPath = path.join(app.getPath('userData'), 'shaz_notes.json');
       try {
         let notes = [];
         if (fs.existsSync(notesPath)) {
@@ -810,7 +810,7 @@ function createWindow() {
     }
 
     if (name === 'get_notes') {
-      const notesPath = path.join(app.getPath('userData'), 'jarvis_notes.json');
+      const notesPath = path.join(app.getPath('userData'), 'shaz_notes.json');
       try {
         if (!fs.existsSync(notesPath)) return JSON.stringify([]);
         return fs.readFileSync(notesPath, 'utf-8');
@@ -820,7 +820,7 @@ function createWindow() {
     }
 
     if (name === 'delete_note') {
-      const notesPath = path.join(app.getPath('userData'), 'jarvis_notes.json');
+      const notesPath = path.join(app.getPath('userData'), 'shaz_notes.json');
       try {
         if (fs.existsSync(notesPath)) {
           let notes = JSON.parse(fs.readFileSync(notesPath, 'utf-8'));
@@ -856,7 +856,7 @@ function createWindow() {
     };
   });
 
-  // Screenshot of what the user is looking at: the monitor under the mouse, with JARVIS's
+  // Screenshot of what the user is looking at: the monitor under the mouse, with Shaz's
   // own windows left out (excluded from capture, so the page behind them is what's seen).
   ipcMain.handle('capture-screen', async () => {
     const { desktopCapturer, screen } = require('electron');
@@ -926,7 +926,7 @@ function createWindow() {
   });
 }
 
-// One JARVIS at a time: starting it again (or at login) just shows the running one
+// One Shaz at a time: starting it again (or at login) just shows the running one
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
 if (!gotSingleInstanceLock) {
   app.quit();

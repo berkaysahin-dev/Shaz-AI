@@ -1,11 +1,11 @@
-# JARVIS 2.0 — AI Desktop Voice & Vision Assistant
+# Shaz — AI Desktop Voice & Vision Assistant
 
 <p align="center">
   <a href="README.md"><b>English</b></a> | <a href="README.tr.md"><b>Türkçe</b></a>
 </p>
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/berkaysahin-dev/Shaz-Jarvis-AI/main/docs/preview.jpg" alt="JARVIS 2.0 Desktop Interface" width="100%" style="border-radius: 14px; box-shadow: 0 12px 36px rgba(0,0,0,0.6);" />
+  <img src="https://raw.githubusercontent.com/berkaysahin-dev/Shaz-AI/main/docs/preview.jpg" alt="Shaz Desktop Interface" width="100%" style="border-radius: 14px; box-shadow: 0 12px 36px rgba(0,0,0,0.6);" />
 </p>
 
 <p align="center">
@@ -40,16 +40,16 @@
 - **Automatic Model Discovery:** Queries the Gemini API for available Flash models for your key and handles invalid key, quota, microphone, and network errors separately.
 
 ### 4. Instant Interrupt & Barge-In
-- Interrupt speech or active tasks at any time by saying *"stop"*, *"quiet"*, *"jarvis stop"*, or *"cancel"*, pressing `Escape`, or clicking **[STOP]**.
+- Interrupt speech or active tasks at any time by saying *"stop"*, *"quiet"*, *"shaz stop"*, or *"cancel"*, pressing `Escape`, or clicking **[STOP]**.
 
 ### 5. System Telemetry & Desktop Controls
 - **CPU & RAM Ring Gauges:** Live CPU load and memory usage rings in the sidebar.
 - **Tool Calling:** Launch installed apps, open websites, search Google / YouTube / Maps, control media and volume, manage notes and reminders, search files, lock the PC, and analyze the screen or camera.
-- **Custom Voice Commands:** Configure phrase-to-reply and action routines in Settings (ships with `"Hey Jarvis"`).
+- **Custom Voice Commands:** Configure phrase-to-reply and action routines in Settings (ships with `"Hey Shaz"`).
 
 ### 6. Always Available: Mini Menu, Tray & Wake Word
 - **Desktop Mini Menu:** Draggable always-on-top capsule showing status, time, screen analysis, microphone, and talk controls.
-- **"Hey Jarvis" Wake Word:** Closing the main window minimizes JARVIS to the system tray while background wake listening stays active.
+- **"Hey Shaz" Wake Word:** Closing the main window minimizes Shaz to the system tray while background wake listening stays active.
 - **Start with Windows:** Optional background autostart at login (configurable in Settings or the tray menu).
 - **Mobile Remote (LAN):** Connect a phone on the same Wi-Fi network via QR code to view status and send commands.
 
@@ -70,10 +70,12 @@
 
 ## Download (Windows)
 
-Get the latest release from **[Releases](https://github.com/berkaysahin-dev/Shaz-Jarvis-AI/releases/latest)**:
+Get the latest release from **[Releases](https://github.com/berkaysahin-dev/Shaz-AI/releases/latest)**:
 
-- **`JARVIS.Setup.x.y.z.exe`**: Installer with Start menu and desktop shortcuts.
-- **`JARVIS.x.y.z.exe`**: Portable build, runs without installation.
+- **`Shaz.Setup.x.y.z.exe`**: Installer with Start menu and desktop shortcuts.
+- **`Shaz.x.y.z.exe`**: Portable build, runs without installation.
+
+Upgrading from 2.2.x or earlier: uninstall the old app from Windows Settings › Apps first, then enter your API key again (settings from the old app are not carried over).
 
 On first launch, enter your free [Google Gemini API key](https://aistudio.google.com/apikey) in Settings. Your key is stored locally on your machine.  
 Since the binaries are not code-signed yet, Windows SmartScreen may show a prompt — click **More info › Run anyway**.
@@ -88,8 +90,8 @@ Since the binaries are not code-signed yet, Windows SmartScreen may show a promp
 
 1. Clone the repository:
    ```bash
-   git clone https://github.com/berkaysahin-dev/Shaz-Jarvis-AI.git
-   cd Shaz-Jarvis-AI
+   git clone https://github.com/berkaysahin-dev/Shaz-AI.git
+   cd Shaz-AI
    ```
 
 2. Install dependencies:
@@ -114,7 +116,7 @@ Since the binaries are not code-signed yet, Windows SmartScreen may show a promp
 
 ## Configuration
 
-1. Launch JARVIS.
+1. Launch Shaz.
 2. Open **Settings** from the sidebar.
 3. Paste your **Google Gemini API Key** and save.
 
@@ -123,7 +125,7 @@ Since the binaries are not code-signed yet, Windows SmartScreen may show a promp
 ## Developer
 
 **[Shaz Agency](https://shazagency.com)**  
-Repository: [github.com/berkaysahin-dev/Shaz-Jarvis-AI](https://github.com/berkaysahin-dev/Shaz-Jarvis-AI)
+Repository: [github.com/berkaysahin-dev/Shaz-AI](https://github.com/berkaysahin-dev/Shaz-AI)
 
 ## License
 
