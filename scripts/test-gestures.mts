@@ -40,55 +40,83 @@ gestures('vertical move = nothing', 1500, t => ({ x: 0.5, y: t < 350 ? 0.2 + (t 
 gestures('hand lost = nothing', 1500, t => (t < 150 ? { x: 0.3 + t / 1000, y: 0.5, open: true } : t > 800 ? { x: 0.8, y: 0.5, open: true } : null), []);
 
 // ---- air pointer --------------------------------------------------------------
-type PPath = (t: number) => { x: number; y: number; closed: boolean };
+type PPath = (t: number) => { x: number; y: number; closed: boolean } | null;
+
+// Deterministic noise in -1..1, standing in for MediaPipe's frame-to-frame landmark jitter
+let seed = 7;
+const rnd = () => { seed = (seed * 16807) % 2147483647; return (seed / 2147483647) * 2 - 1; };
+const noisy = (v: number, amp: number) => v + rnd() * amp;
+
 function pointer(durationMs: number, path: PPath) {
   const p = new HandPointer();
   const clicks: { x: number; y: number; t: number }[] = [];
-  let last = { x: 0, y: 0 };
+  const shown: { x: number; y: number }[] = [];
+  let last = { x: 0, y: 0, active: false };
+  let lostAt = 0;
   for (let t = 0; t <= durationMs; t += 33) {
-    const s = p.update({ t, ...path(t) });
+    const smp = path(t);
+    if (!smp) { if (!lostAt) lostAt = t; if (t - lostAt > 300) p.reset(); continue; }
+    lostAt = 0;
+    const s = p.update({ t, ...smp });
     if (s.click) clicks.push({ ...s.click, t });
-    last = { x: s.x, y: s.y };
+    if (s.active) shown.push({ x: s.x, y: s.y });
+    last = { x: s.x, y: s.y, active: s.active };
   }
-  return { clicks, last };
+  return { clicks, last, shown };
 }
 const near = (a: number, b: number, eps = 0.03) => Math.abs(a - b) <= eps;
+const spread = (pts: { x: number; y: number }[]) => {
+  const xs = pts.map(p => p.x), ys = pts.map(p => p.y);
+  return Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
+};
 
 {
-  // Aim at a button (camera 0.62, 0.40), hold still, then close the fingers. Closing
-  // drags the knuckles down a bit; the click must still land on the button.
+  // Aim at a button, hold, then make a fist. Closing drags the knuckles down a bit and the
+  // reading is noisy; the click must still land on the button.
   const aim = mapToWindow(0.62, 0.4);
-  const r = pointer(2000, t => ({
-    x: t < 400 ? 0.4 + (t / 400) * 0.22 : 0.62 + (t > 1200 ? 0.015 : 0),
-    y: 0.4 + (t > 1200 ? 0.03 : 0),
-    closed: t > 1200,
+  const r = pointer(2400, t => ({
+    x: noisy(t < 400 ? 0.4 + (t / 400) * 0.22 : 0.62 + (t > 1400 ? 0.02 : 0), 0.004),
+    y: noisy(0.4 + (t > 1400 ? 0.035 : 0), 0.004),
+    closed: t > 1400,
   }));
   check('click lands where the user aimed', r.clicks.length === 1 && near(r.clicks[0].x, aim.x) && near(r.clicks[0].y, aim.y),
     JSON.stringify({ clicks: r.clicks, aim }));
+}
+{
+  // A still hand with realistic camera jitter: the pointer must not wander
+  const r = pointer(4000, () => ({ x: noisy(0.5, 0.008), y: noisy(0.45, 0.008), closed: false }));
+  const settled = r.shown.slice(20);
+  check('pointer does not drift on a still, noisy hand', spread(settled) < 0.012, `spread ${spread(settled).toFixed(4)}`);
+}
+{
+  // Single wrong "closed" frames every half second (misread fingers) must never click
+  const r = pointer(5000, t => ({ x: noisy(0.5, 0.006), y: noisy(0.45, 0.006), closed: t % 495 < 33 && t > 600 }));
+  check('one-frame misreads never click', r.clicks.length === 0, JSON.stringify(r.clicks));
+}
+{
+  // Two-frame flickers (~66 ms) are still noise
+  const r = pointer(4000, t => ({ x: 0.5, y: 0.45, closed: t > 600 && (t % 700) < 66 }));
+  check('two-frame flickers never click', r.clicks.length === 0, JSON.stringify(r.clicks));
+}
+{
+  // A ghost hand seen for 200 ms (shadow, face) shows nothing and never clicks
+  const r = pointer(1500, t => (t >= 300 && t < 500 ? { x: 0.3, y: 0.3, closed: t > 400 } : null));
+  check('brief ghost detection stays hidden and silent', r.clicks.length === 0 && r.shown.length === 0, JSON.stringify(r));
 }
 {
   const r = pointer(3000, t => ({ x: 0.5, y: 0.45, closed: t > 1000 }));
   check('holding the fingers closed clicks once', r.clicks.length === 1, JSON.stringify(r.clicks));
 }
 {
-  const r = pointer(3000, t => ({ x: 0.5, y: 0.45, closed: (t > 600 && t < 900) || (t > 1500 && t < 1800) }));
-  check('two separate closes click twice', r.clicks.length === 2, JSON.stringify(r.clicks));
+  const r = pointer(3600, t => ({ x: 0.5, y: 0.45, closed: (t > 700 && t < 1000) || (t > 1700 && t < 2000) }));
+  check('two deliberate closes click twice', r.clicks.length === 2, JSON.stringify(r.clicks));
 }
 {
-  const r = pointer(1200, t => ({ x: 0.5, y: 0.45, closed: t > 60 }));
+  const r = pointer(1500, t => ({ x: 0.5, y: 0.45, closed: t > 60 }));
   check('hand arriving already closed does not click', r.clicks.length === 0, JSON.stringify(r.clicks));
 }
 {
-  const r = pointer(1500, t => ({ x: 0.5, y: 0.45, closed: (t > 600 && t < 700) || (t > 760 && t < 900) }));
-  check('a flicker while closing clicks once', r.clicks.length === 1, JSON.stringify(r.clicks));
-}
-{
-  const r = pointer(2000, t => ({ x: 0.5 + jitter(t) * 2, y: 0.45 + jitter(t + 3) * 2, closed: false }));
-  const c = mapToWindow(0.5, 0.45);
-  check('pointer stays steady on a still hand', near(r.last.x, c.x, 0.02) && near(r.last.y, c.y, 0.02), JSON.stringify(r.last));
-}
-{
-  const r = pointer(800, t => ({ x: 0.2 + Math.min(1, t / 300) * 0.6, y: 0.45, closed: false }));
+  const r = pointer(1000, t => ({ x: 0.2 + Math.min(1, t / 300) * 0.6, y: 0.45, closed: false }));
   check('pointer follows a fast move', r.last.x > 0.95, JSON.stringify(r.last));
 }
 {

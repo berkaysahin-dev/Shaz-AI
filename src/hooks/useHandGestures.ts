@@ -72,11 +72,10 @@ function loadLandmarker(): Promise<HandLandmarkerT> {
       baseOptions: modelAssetBuffer ? { modelAssetBuffer, delegate } : { modelAssetPath: modelUrl, delegate },
       runningMode: 'VIDEO',
       numHands: 1,
-      // Lenient detection so a hand in a dim room or farther from the camera is still found;
-      // tracking then keeps hold of it between frames
-      minHandDetectionConfidence: 0.45,
-      minHandPresenceConfidence: 0.45,
-      minTrackingConfidence: 0.4,
+      // Strict enough that faces, chairs or shadows are not taken for a hand
+      minHandDetectionConfidence: 0.7,
+      minHandPresenceConfidence: 0.7,
+      minTrackingConfidence: 0.6,
     });
     try {
       return await make('GPU');
@@ -91,10 +90,17 @@ function loadLandmarker(): Promise<HandLandmarkerT> {
 
 const dist = (a: NormalizedLandmark, b: NormalizedLandmark) => Math.hypot(a.x - b.x, a.y - b.y);
 
+/** Smallest believable hand (wrist to middle knuckle, share of the frame) */
+const MIN_HAND_SIZE = 0.045;
+/** Hand classifier confidence below which a detection is ignored */
+const MIN_HAND_SCORE = 0.8;
+
 /** Reads one hand. `pinched` carries hysteresis from the previous frame. */
 function readHand(lm: NormalizedLandmark[], wasPinched: boolean) {
   const wrist = lm[0];
   const size = Math.max(1e-3, dist(wrist, lm[9]));
+  // Half out of the picture the fingers look curled; never click from such a frame
+  const inFrame = lm.every(p => p.x > 0.015 && p.x < 0.985 && p.y > 0.015 && p.y < 0.985);
   const fingers: [number, number][] = [[8, 6], [12, 10], [16, 14], [20, 18]];
   const extended = fingers.filter(([tip, pip]) => dist(lm[tip], wrist) > dist(lm[pip], wrist) * 1.1).length;
   const curled = fingers.filter(([tip, pip]) => dist(lm[tip], wrist) < dist(lm[pip], wrist) * 1.02).length;
@@ -105,7 +111,8 @@ function readHand(lm: NormalizedLandmark[], wasPinched: boolean) {
   const k = [lm[5], lm[9], lm[13]];
   const kx = k.reduce((s, p) => s + p.x, 0) / k.length;
   const ky = k.reduce((s, p) => s + p.y, 0) / k.length;
-  return { x: 1 - kx, y: ky, open: extended >= 3 && !pinched, pinched, closed: pinched || curled >= 3 };
+  const closed = inFrame && (pinched || (curled >= 3 && extended === 0));
+  return { x: 1 - kx, y: ky, size, open: extended >= 3 && !pinched, pinched, closed };
 }
 
 export function useHandGestures(opts: {
@@ -146,7 +153,10 @@ export function useHandGestures(opts: {
       if (now - lastDetect < 30 || video.readyState < 2) return;
       lastDetect = now;
       try {
-        const lm = lmk.detectForVideo(video, now).landmarks?.[0];
+        const res = lmk.detectForVideo(video, now);
+        const score = res.handedness?.[0]?.[0]?.score ?? 0;
+        let lm: NormalizedLandmark[] | undefined = res.landmarks?.[0];
+        if (lm && (score < MIN_HAND_SCORE || dist(lm[0], lm[9]) < MIN_HAND_SIZE)) lm = undefined;
         if (!lm) {
           tracker.lost(now);
           if (now - lastSeen > 300) { pointer.reset(); pinched = false; }
@@ -157,6 +167,7 @@ export function useHandGestures(opts: {
         const h = readHand(lm, pinched);
         pinched = h.pinched;
         const p = pointer.update({ t: now, x: h.x, y: h.y, closed: h.closed });
+        if (!p.active) return; // still settling: a brief false detection never shows or clicks
         if (p.click) cb.current.onClick(p.click.x, p.click.y);
         // Swipes and waves only with an open hand, never while "holding" a click
         const g = tracker.push({ t: now, x: h.x, y: h.y, open: h.open && !h.closed });
