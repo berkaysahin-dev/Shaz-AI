@@ -93,7 +93,7 @@ const TOOLS = [{
     },
     {
       name: 'web_search',
-      description: 'Tarayıcıda arama yapar veya YouTube’da video/şarkı açar, haritada yer arar.',
+      description: 'Tarayıcıda Google araması yapar, haritada yer arar, Vikipedi veya çeviri açar. YouTube’u yalnızca kullanıcı açıkça "tarayıcıda" isterse bununla aç; video/şarkı izletmek için play_youtube kullan.',
       parameters: {
         type: 'OBJECT',
         properties: {
@@ -165,13 +165,55 @@ const TOOLS = [{
       description: 'Bilgisayarı kilitler.',
       parameters: { type: 'OBJECT', properties: {} },
     },
+    {
+      name: 'play_youtube',
+      description: 'YouTube’da arar ve ilk sonucu Shaz’ın içindeki video panelinde oynatır (tarayıcı açmaz). Video, fragman, klip, şarkı, müzik izletme/dinletme isteklerinde bunu kullan.',
+      parameters: { type: 'OBJECT', properties: { query: { type: 'STRING', description: 'YouTube arama metni' } }, required: ['query'] },
+    },
+    {
+      name: 'video_control',
+      description: 'Shaz’daki açık YouTube videosunu kontrol eder: duraklat, devam ettir, sonraki/önceki video, sessize al, kapat.',
+      parameters: {
+        type: 'OBJECT',
+        properties: { action: { type: 'STRING', enum: ['pause', 'play', 'next', 'previous', 'mute', 'unmute', 'close'] } },
+        required: ['action'],
+      },
+    },
+    {
+      name: 'show_news',
+      description: 'Günün önemli haberlerini birçok Türk haber kaynağından toplar, panelde kaynak karşılaştırmasıyla gösterir ve sesli özetler. "Haberler", "gündem", "bugün ne oldu" gibi isteklerde kullan.',
+      parameters: {
+        type: 'OBJECT',
+        properties: { category: { type: 'STRING', enum: ['all', 'gundem', 'ekonomi', 'dunya', 'spor', 'teknoloji', 'kultur'] } },
+      },
+    },
+    {
+      name: 'set_view',
+      description: 'Kamera ayna modunu (kamera görüntüsü arka planda) veya el hareketiyle kontrolü açar/kapatır; haber panelini kapatır.',
+      parameters: {
+        type: 'OBJECT',
+        properties: {
+          feature: { type: 'STRING', enum: ['mirror', 'gestures', 'news'] },
+          enabled: { type: 'BOOLEAN' },
+        },
+        required: ['feature', 'enabled'],
+      },
+    },
   ],
 }];
 
 // Tools whose result must be read and summarised by the model before replying
 const INFO_TOOLS = new Set(['get_notes', 'get_system_status']);
 
-async function runTool(name: string, args: any): Promise<string> {
+/** Tools the window itself handles (video player, news panel, camera views). */
+export const UI_TOOL_NAMES = new Set(['play_youtube', 'video_control', 'show_news', 'set_view']);
+export type UiToolHandler = (name: string, args: any) => Promise<string>;
+
+async function runTool(name: string, args: any, ui?: UiToolHandler | null): Promise<string> {
+  if (UI_TOOL_NAMES.has(name)) {
+    if (!ui) return 'Bu işlem şu an kullanılamıyor.';
+    try { return await ui(name, args || {}); } catch (e: any) { return `İşlem başarısız: ${e?.message || e}`; }
+  }
   const r = ipc();
   if (!r) return 'Bu işlem yalnızca masaüstü uygulamasında yapılabilir.';
   const map: Record<string, [string, any]> = {
@@ -301,7 +343,12 @@ function speakable(text: string): string {
    Hook
    -------------------------------------------------------------------------- */
 
-export function useShaz(apiKey: string, language: ShazLanguage = 'tr-TR', routines: Routine[] = []) {
+export interface ShazOptions {
+  /** True while something is playing aloud (e.g. a video): skip the no-wake-word follow-up */
+  skipFollowup?: () => boolean;
+}
+
+export function useShaz(apiKey: string, language: ShazLanguage = 'tr-TR', routines: Routine[] = [], uiTools?: UiToolHandler, options: ShazOptions = {}) {
   const tr = language === 'tr-TR';
   const [status, setStatus] = useState<ShazStatus>('idle');
   const [audioLevel, setAudioLevel] = useState(0);
@@ -336,8 +383,8 @@ export function useShaz(apiKey: string, language: ShazLanguage = 'tr-TR', routin
   const setEdgeVoice = persist<string>('shaz_edge_voice', setEdgeVoiceState);
 
   // Refs keep async callbacks reading current values instead of stale closures
-  const live = useRef({ apiKey, language, isMuted, isAlwaysListening, voicePitch, voiceRate, voiceEngine, geminiVoice, edgeVoice, routines });
-  live.current = { apiKey, language, isMuted, isAlwaysListening, voicePitch, voiceRate, voiceEngine, geminiVoice, edgeVoice, routines };
+  const live = useRef({ apiKey, language, isMuted, isAlwaysListening, voicePitch, voiceRate, voiceEngine, geminiVoice, edgeVoice, routines, uiTools, options });
+  live.current = { apiKey, language, isMuted, isAlwaysListening, voicePitch, voiceRate, voiceEngine, geminiVoice, edgeVoice, routines, uiTools, options };
 
   const statusRef = useRef<ShazStatus>('idle');
   const sessionRef = useRef(0);
@@ -403,9 +450,11 @@ export function useShaz(apiKey: string, language: ShazLanguage = 'tr-TR', routin
     setAudioLevel(0);
     updateStatus('idle');
     if (live.current.isAlwaysListening && !live.current.isMuted) {
-      // Keep the conversation going: a follow-up right after a reply needs no "Shaz"
+      // Keep the conversation going: a follow-up right after a reply needs no "Shaz".
+      // Not while a video plays, though: its sound would be taken as the next request.
+      const mode: ListenMode = live.current.options.skipFollowup?.() ? 'passive' : 'followup';
       setTimeout(() => {
-        if (session === sessionRef.current && statusRef.current === 'idle') startListeningRef.current('followup');
+        if (session === sessionRef.current && statusRef.current === 'idle') startListeningRef.current(mode);
       }, 900);
     }
   }, [updateStatus]);
@@ -513,6 +562,7 @@ export function useShaz(apiKey: string, language: ShazLanguage = 'tr-TR', routin
           'Yanıtların sesli okunacak: kısa (çoğunlukla 1-2 cümle), doğal ve akıcı Türkçe konuş. Markdown, liste, emoji veya bağlantı kullanma.',
           'Kullanıcıya zaman zaman "efendim" diye hitap edebilirsin. Bilmediğin güncel bilgiler için uydurma; gerekirse web_search ile tarayıcıda aç.',
           'Bilgisayarda bir işlem istenirse (uygulama açma, arama, müzik, hatırlatma, not, dosya, kilit) ilgili aracı çağır ve sonucu tek cümleyle bildir.',
+          'Video, fragman, klip veya şarkı istenirse play_youtube ile Shaz’ın içinde oynat; açık videoyu video_control ile yönet. Haber, gündem veya "bugün ne oldu" sorulursa show_news çağır.',
           'Kullanıcı kendisiyle ilgili kalıcı bir bilgi paylaşırsa remember aracıyla kaydet.',
           `Şu an: ${when}.`,
           memory ? `Kullanıcı hakkında bildiklerin: ${memory}.` : '',
@@ -522,6 +572,7 @@ export function useShaz(apiKey: string, language: ShazLanguage = 'tr-TR', routin
           'Your replies are spoken aloud: keep them short (usually 1-2 sentences) and natural. No markdown, lists, emoji or links.',
           'You may address the user as "sir". Do not invent current facts; use web_search to open the browser when needed.',
           'When asked to do something on the computer, call the matching tool and confirm in one sentence.',
+          'For videos, trailers or songs use play_youtube (plays inside Shaz) and video_control for the open video. For news use show_news.',
           'When the user shares a lasting personal fact, save it with remember.',
           `Now: ${when}.`,
           memory ? `What you know about the user: ${memory}.` : '',
@@ -574,14 +625,18 @@ export function useShaz(apiKey: string, language: ShazLanguage = 'tr-TR', routin
       if (result.functionCalls.length) {
         const outputs: { name: string; result: string }[] = [];
         for (const call of result.functionCalls) {
-          const out = await runTool(call.name, call.args);
+          const out = await runTool(call.name, call.args, live.current.uiTools);
           outputs.push({ name: call.name, result: out });
           setConversation(prev => [...prev, { role: 'system', content: out }]);
         }
         if (session !== sessionRef.current) return;
         playShazSound('success');
 
-        if (!reply || outputs.some(o => INFO_TOOLS.has(o.name))) {
+        // The news tool returns a ready-to-speak briefing; read it as is
+        const news = outputs.find(o => o.name === 'show_news');
+        if (news && !outputs.some(o => INFO_TOOLS.has(o.name))) {
+          reply = news.result;
+        } else if (!reply || outputs.some(o => INFO_TOOLS.has(o.name))) {
           // Let the model phrase the result naturally (needed for notes / status)
           const follow = await generate({
             apiKey: key,
@@ -875,6 +930,16 @@ export function useShaz(apiKey: string, language: ShazLanguage = 'tr-TR', routin
     );
   }, [haltAll, runTurn, tr]);
 
+  /** Speaks a text that did not come from the model (e.g. "read this story"). */
+  const say = useCallback(async (text: string) => {
+    const session = haltAll();
+    const clean = stripEmoji(text);
+    if (!clean) return;
+    setCurrentResponse(clean);
+    updateStatus('processing');
+    await speakText(clean, session);
+  }, [haltAll, speakText, updateStatus]);
+
   const previewVoice = useCallback(async (engine: VoiceEngine, voice: string) => {
     const session = haltAll();
     updateStatus('processing');
@@ -974,5 +1039,6 @@ export function useShaz(apiKey: string, language: ShazLanguage = 'tr-TR', routin
     sendImageToGemini,
     playShazSound,
     focusAppWindow,
+    say,
   };
 }

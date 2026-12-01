@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, type ReactNode, type CSSProperties } from 'react';
+import { useState, useEffect, useRef, useCallback, type ReactNode, type CSSProperties } from 'react';
 import { motion, AnimatePresence, MotionConfig, useSpring, useTransform } from 'framer-motion';
 import { QRCodeSVG } from 'qrcode.react';
 import { Canvas } from '@react-three/fiber';
@@ -6,7 +6,13 @@ import { Orb } from './components/Orb';
 import { OrbGalaxy } from './components/OrbGalaxy';
 import { RoutinesEditor, DEFAULT_ROUTINES } from './components/RoutinesEditor';
 import type { Routine } from './hooks/useShaz';
-import { useShaz, playShazSound, GEMINI_VOICES, EDGE_VOICES, type ShazLanguage, type VoiceEngine } from './hooks/useShaz';
+import { useShaz, playShazSound, GEMINI_VOICES, EDGE_VOICES, type ShazLanguage, type VoiceEngine, type UiToolHandler } from './hooks/useShaz';
+import { VideoPanel } from './components/VideoPanel';
+import { NewsPanel, NewsTicker, storiesFor } from './components/NewsPanel';
+import { searchYouTube, type PlayerCommand, type YouTubeVideo } from './lib/youtube';
+import { loadNewsBrief, fetchHeadlines, cachedBrief, categoryLabel, type NewsBrief, type NewsCategory, type NewsStory } from './lib/news';
+import { useCameraStream } from './hooks/useCameraStream';
+import { useHandGestures, type Gesture } from './hooks/useHandGestures';
 
 // Viewport width, for the few layout decisions CSS can't make (animated panel width)
 function useViewportWidth() {
@@ -116,6 +122,41 @@ export function App() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
 
+  // In-app YouTube player
+  const [video, setVideo] = useState<{ videos: YouTubeVideo[]; index: number } | null>(null);
+  const [videoCmd, setVideoCmd] = useState<{ cmd: PlayerCommand; n: number } | null>(null);
+  const sendVideo = useCallback((cmd: PlayerCommand) => setVideoCmd(c => ({ cmd, n: (c?.n || 0) + 1 })), []);
+  const setVideoIndex = useCallback((i: number) => setVideo(v => (v ? { ...v, index: Math.max(0, Math.min(v.videos.length - 1, i)) } : v)), []);
+  const closeVideo = useCallback(() => setVideo(null), []);
+  const videoPlayingRef = useRef(false);
+  const onVideoPlaying = useCallback((p: boolean) => { videoPlayingRef.current = p; }, []);
+  const shazOptions = useRef({ skipFollowup: () => videoPlayingRef.current }).current;
+
+  // Daily news briefing
+  const [showNews, setShowNews] = useState(false);
+  const [newsBrief, setNewsBrief] = useState<NewsBrief | null>(() => cachedBrief());
+  const [newsLoading, setNewsLoading] = useState(false);
+  const [newsError, setNewsError] = useState('');
+  const [newsCategory, setNewsCategory] = useState<NewsCategory | 'all'>('all');
+  const [newsSelected, setNewsSelected] = useState(0);
+  const [tickerBrief, setTickerBrief] = useState<NewsBrief | null>(null);
+
+  // Camera views: mirror background and hand-gesture control (both remembered)
+  const [mirrorMode, setMirrorModeState] = useState(() => localStorage.getItem('shaz_mirror') === 'true');
+  const [gesturesOn, setGesturesOnState] = useState(() => localStorage.getItem('shaz_gestures') === 'true');
+  const setMirrorMode = useCallback((v: boolean) => { setMirrorModeState(v); localStorage.setItem('shaz_mirror', String(v)); }, []);
+  const setGesturesOn = useCallback((v: boolean) => { setGesturesOnState(v); localStorage.setItem('shaz_gestures', String(v)); }, []);
+  const [gestureToast, setGestureToast] = useState<{ label: string; n: number } | null>(null);
+  const camera = useCameraStream(mirrorMode || gesturesOn);
+  const mirrorVideoRef = useRef<HTMLVideoElement | null>(null);
+  useEffect(() => {
+    if (mirrorVideoRef.current) mirrorVideoRef.current.srcObject = camera.stream;
+  }, [camera.stream, mirrorMode]);
+
+  // Tools the model calls that act on this window; a ref keeps useShaz's callback stable
+  const uiToolsRef = useRef<UiToolHandler>(async () => '');
+  const uiTools = useCallback<UiToolHandler>((name, args) => uiToolsRef.current(name, args), []);
+
   const { 
     status, 
     audioLevel,
@@ -147,8 +188,9 @@ export function App() {
     stopListening,
     stopVoiceChat,
     sendTextMessage,
-    sendImageToGemini
-  } = useShaz(apiKey, language, routines);
+    sendImageToGemini,
+    say,
+  } = useShaz(apiKey, language, routines, uiTools, shazOptions);
 
   const statusRef = useRef(status);
   statusRef.current = status;
@@ -502,6 +544,165 @@ export function App() {
   };
 
   const t = (tr: string, en: string) => (language === 'tr-TR' ? tr : en);
+  const isTr = language === 'tr-TR';
+
+  /* ---------------- news ---------------- */
+
+  const newsAbort = useRef<AbortController | null>(null);
+  const loadNews = useCallback(async (force = false): Promise<NewsBrief | null> => {
+    newsAbort.current?.abort();
+    const controller = new AbortController();
+    newsAbort.current = controller;
+    setNewsLoading(true);
+    setNewsError('');
+    try {
+      const brief = await loadNewsBrief(apiKey, { force, signal: controller.signal });
+      if (controller.signal.aborted) return null;
+      setNewsBrief(brief);
+      setTickerBrief(brief);
+      return brief;
+    } catch (e: any) {
+      if (!controller.signal.aborted) setNewsError(e?.message || String(e));
+      return null;
+    } finally {
+      if (newsAbort.current === controller) { newsAbort.current = null; setNewsLoading(false); }
+    }
+  }, [apiKey]);
+
+  const openNews = useCallback(async (category: NewsCategory | 'all' = 'all') => {
+    setShowNews(true);
+    setNewsCategory(category);
+    setNewsSelected(0);
+    return loadNews(false);
+  }, [loadNews]);
+
+  const closeNews = useCallback(() => {
+    setShowNews(false);
+    newsAbort.current?.abort();
+  }, []);
+
+  const readStory = useCallback((story: NewsStory) => {
+    const parts = [story.headline.replace(/[.!?]*$/, '.'), story.summary];
+    if (story.comparison) parts.push(isTr ? `Kaynak karşılaştırması: ${story.comparison}` : `How outlets compare: ${story.comparison}`);
+    say(parts.filter(Boolean).join(' '));
+  }, [isTr, say]);
+
+  // Mirror mode shows a headline crawl: plain headlines are enough, no Gemini call
+  useEffect(() => {
+    if (!mirrorMode || tickerBrief) return;
+    let alive = true;
+    fetchHeadlines()
+      .then(({ items, failed }) => { if (alive) setTickerBrief({ stories: [], spoken: '', items, failed, fetchedAt: Date.now(), ai: false }); })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, [mirrorMode, tickerBrief]);
+
+  /* ---------------- tools the model can call ---------------- */
+
+  uiToolsRef.current = async (name, args) => {
+    if (name === 'play_youtube') {
+      const query = String(args.query || '').trim();
+      if (!query) return isTr ? 'Ne oynatayım?' : 'What should I play?';
+      const videos = await searchYouTube(query, 8);
+      if (!videos.length) return isTr ? `"${query}" için video bulunamadı.` : `No videos found for "${query}".`;
+      setVideo({ videos, index: 0 });
+      return isTr ? `"${videos[0].title || query}" oynatılıyor.` : `Playing "${videos[0].title || query}".`;
+    }
+    if (name === 'video_control') {
+      const action = String(args.action || '');
+      if (!video) return isTr ? 'Açık bir video yok.' : 'No video is open.';
+      if (action === 'close') { closeVideo(); return isTr ? 'Video kapatıldı.' : 'Video closed.'; }
+      if (action === 'next' || action === 'previous') {
+        const i = video.index + (action === 'next' ? 1 : -1);
+        if (i < 0 || i >= video.videos.length) return isTr ? 'Listede başka video yok.' : 'No more videos in the list.';
+        setVideoIndex(i);
+        return isTr ? `"${video.videos[i].title}" oynatılıyor.` : `Playing "${video.videos[i].title}".`;
+      }
+      if (['pause', 'play', 'mute', 'unmute'].includes(action)) {
+        sendVideo(action as PlayerCommand);
+        const trText: Record<string, string> = { pause: 'Video duraklatıldı.', play: 'Video devam ediyor.', mute: 'Video sessize alındı.', unmute: 'Videonun sesi açıldı.' };
+        const enText: Record<string, string> = { pause: 'Paused.', play: 'Resumed.', mute: 'Muted.', unmute: 'Unmuted.' };
+        return isTr ? trText[action] : enText[action];
+      }
+      return isTr ? 'Bilinmeyen video komutu.' : 'Unknown video command.';
+    }
+    if (name === 'show_news') {
+      const cat = (['gundem', 'ekonomi', 'dunya', 'spor', 'teknoloji', 'kultur'].includes(args.category) ? args.category : 'all') as NewsCategory | 'all';
+      const brief = await openNews(cat);
+      if (!brief) return isTr ? 'Haber kaynaklarına şu an ulaşamadım efendim.' : 'I couldn’t reach the news sources right now.';
+      if (cat === 'all') return brief.spoken;
+      const top = storiesFor(brief, cat).slice(0, 3).map(s => s.headline.replace(/[.!?]*$/, '')).join('. ');
+      return top
+        ? (isTr ? `${categoryLabel(cat, true)} başlıkları şöyle: ${top}.` : `Top ${categoryLabel(cat, false)} stories: ${top}.`)
+        : (isTr ? `${categoryLabel(cat, true)} kategorisinde öne çıkan bir haber yok.` : 'Nothing notable in that category.');
+    }
+    if (name === 'set_view') {
+      const on = args.enabled !== false;
+      if (args.feature === 'mirror') { setMirrorMode(on); return on ? (isTr ? 'Ayna modu açıldı.' : 'Mirror mode on.') : (isTr ? 'Ayna modu kapatıldı.' : 'Mirror mode off.'); }
+      if (args.feature === 'gestures') { setGesturesOn(on); return on ? (isTr ? 'El hareketleri açık. Elinizi kameraya gösterin.' : 'Hand gestures on.') : (isTr ? 'El hareketleri kapatıldı.' : 'Hand gestures off.'); }
+      if (args.feature === 'news') {
+        if (on) { void openNews('all'); return isTr ? 'Haberler açıldı.' : 'News opened.'; }
+        closeNews();
+        return isTr ? 'Haber paneli kapatıldı.' : 'News closed.';
+      }
+      return isTr ? 'Bilinmeyen görünüm.' : 'Unknown view.';
+    }
+    return isTr ? 'Bilinmeyen işlem.' : 'Unknown action.';
+  };
+
+  // Quieter video while Shaz listens or talks, so the mic hears the user, not the video
+  const hasVideo = !!video;
+  const ducked = hasVideo && (status === 'listening' || status === 'processing' || status === 'speaking');
+  useEffect(() => { if (hasVideo) sendVideo(ducked ? 'duck' : 'unduck'); }, [ducked, hasVideo, sendVideo]);
+
+  /* ---------------- hand gestures ---------------- */
+
+  const gestureLabel: Record<string, [string, string]> = {
+    pause: ['Oynat / Duraklat', 'Play / Pause'], nextVideo: ['Sonraki video', 'Next video'], prevVideo: ['Önceki video', 'Previous video'],
+    closeVideo: ['Video kapatıldı', 'Video closed'], nextStory: ['Sonraki haber', 'Next story'], prevStory: ['Önceki haber', 'Previous story'],
+    read: ['Okunuyor', 'Reading'], closeNews: ['Haberler kapatıldı', 'News closed'], listen: ['Dinliyorum', 'Listening'], stop: ['Durduruldu', 'Stopped'],
+    news: ['Günün haberleri', 'Top stories'],
+  };
+  const showGesture = (key: string) => {
+    const [tr, en] = gestureLabel[key] || [key, key];
+    setGestureToast(g => ({ label: isTr ? tr : en, n: (g?.n || 0) + 1 }));
+  };
+  useEffect(() => {
+    if (!gestureToast) return;
+    const id = setTimeout(() => setGestureToast(null), 1400);
+    return () => clearTimeout(id);
+  }, [gestureToast]);
+
+  const handleGesture = (g: Gesture) => {
+    playShazSound('success');
+    const forward = g === 'swipe-left'; // like paging on a phone: swipe left for the next one
+    if (video) {
+      if (g === 'palm') { sendVideo('toggle'); showGesture('pause'); return; }
+      if (g === 'wave') { closeVideo(); showGesture('closeVideo'); return; }
+      const i = video.index + (forward ? 1 : -1);
+      if (i >= 0 && i < video.videos.length) { setVideoIndex(i); showGesture(forward ? 'nextVideo' : 'prevVideo'); }
+      return;
+    }
+    if (showNews) {
+      const list = storiesFor(newsBrief, newsCategory);
+      if (g === 'wave') { closeNews(); showGesture('closeNews'); return; }
+      if (g === 'palm') { const s = list[newsSelected]; if (s) { readStory(s); showGesture('read'); } return; }
+      if (list.length) {
+        setNewsSelected(i => (i + (forward ? 1 : -1) + list.length) % list.length);
+        showGesture(forward ? 'nextStory' : 'prevStory');
+      }
+      return;
+    }
+    if (g === 'palm') {
+      if (status === 'speaking' || status === 'processing') { stopVoiceChat(); showGesture('stop'); }
+      else { startListening(); showGesture('listen'); }
+      return;
+    }
+    if (g === 'wave' && (status === 'speaking' || status === 'processing' || status === 'listening')) { stopVoiceChat(); showGesture('stop'); return; }
+    if (g === 'swipe-left' || g === 'swipe-right') { void openNews('all'); showGesture('news'); }
+  };
+  const gestures = useHandGestures({ enabled: gesturesOn, stream: camera.stream, onGesture: handleGesture });
+
   const isActive = status === 'listening' || status === 'speaking' || status === 'processing';
 
   // Status capsule content (Dynamic Island–style)
@@ -569,9 +770,10 @@ export function App() {
   ];
 
   const suggestions = [
+    { icon: <Icon.news size={16} />, label: t('Günün haberlerini özetle', 'Summarize today’s news'), cmd: t('Günün önemli haberlerini özetle', 'Summarize today’s top news') },
     { icon: <Icon.note size={16} />, label: t('Bugünkü hedeflerimi not al', 'Take a note of today’s goals'), cmd: t('Bugünkü hedeflerimi not al', 'Take a note of my goals for today') },
     { icon: <Icon.clock size={16} />, label: t('10 dakika sonra su içmeyi hatırlat', 'Remind me to drink water in 10 min'), cmd: t('10 dakika sonra bana su içmeyi hatırlat', 'Remind me to drink water in 10 minutes') },
-    { icon: <Icon.music size={16} />, label: t('YouTube’da lo-fi müzik aç', 'Play lo-fi music on YouTube'), cmd: t("YouTube'da lo-fi müzik aç", 'Play lo-fi music on YouTube') },
+    { icon: <Icon.music size={16} />, label: t('Lo-fi müzik aç', 'Play some lo-fi music'), cmd: t("YouTube'dan lo-fi müzik aç", 'Play lo-fi music from YouTube') },
     { icon: <Icon.display size={16} />, label: t('Bilgisayarım nasıl?', 'How is my computer doing?'), cmd: t('Bilgisayarımın durumu nasıl?', 'How is my computer doing?') },
   ];
 
@@ -580,7 +782,29 @@ export function App() {
 
   return (
     <MotionConfig reducedMotion="user">
-    <div className="app-container">
+    <div className={`app-container ${mirrorMode ? 'mirror-on' : ''}`}>
+      {/* Mirror mode: the webcam fills the window, everything floats on top */}
+      <AnimatePresence>
+        {mirrorMode && (
+          <motion.div
+            className="mirror-backdrop"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: camera.stream ? 1 : 0.4 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.6 }}
+            aria-hidden="true"
+          >
+            <video
+              ref={(el) => { mirrorVideoRef.current = el; if (el && el.srcObject !== camera.stream) el.srcObject = camera.stream; }}
+              autoPlay
+              muted
+              playsInline
+            />
+            <div className="mirror-scrim" />
+          </motion.div>
+        )}
+      </AnimatePresence>
+
       {/* Window chrome */}
       <div className="titlebar">
         <div className="titlebar-title">Shaz</div>
@@ -670,6 +894,20 @@ export function App() {
               <span className="tool-icon gray"><ToolGlyph.camera /></span>
               <span className="row-label">{t('Kamerayla Analiz', 'Camera Analysis')}</span>
             </button>
+            <button className={`nav-row tool ${showNews ? 'active' : ''}`} onClick={() => { closeDrawer(); void openNews('all'); }}>
+              <span className="tool-icon red"><ToolGlyph.news /></span>
+              <span className="row-label">{t('Günün Haberleri', 'Top Stories')}</span>
+            </button>
+            <button className={`nav-row tool ${mirrorMode ? 'active' : ''}`} onClick={() => { closeDrawer(); setMirrorMode(!mirrorMode); }}>
+              <span className="tool-icon teal"><ToolGlyph.mirror /></span>
+              <span className="row-label">{t('Ayna Modu', 'Mirror Mode')}</span>
+              {mirrorMode && <span className="live-dot" />}
+            </button>
+            <button className={`nav-row tool ${gesturesOn ? 'active' : ''}`} onClick={() => { closeDrawer(); setGesturesOn(!gesturesOn); }}>
+              <span className="tool-icon orange"><ToolGlyph.hand /></span>
+              <span className="row-label">{t('El Hareketleri', 'Hand Gestures')}</span>
+              {gesturesOn && <span className="live-dot" />}
+            </button>
             <button className={`nav-row tool ${showNotes ? 'active' : ''}`} onClick={() => { closeDrawer(); handleLoadNotes(); }}>
               <span className="tool-icon yellow"><ToolGlyph.note /></span>
               <span className="row-label">{t('Notlar', 'Notes')}</span>
@@ -695,7 +933,7 @@ export function App() {
         </aside>
 
         {/* Stage */}
-        <main className="main-content">
+        <main className={`main-content ${showNews ? 'news-open' : ''} ${video ? 'video-open' : ''}`}>
           {/* Toolbar */}
           <div className="toolbar" role="toolbar">
             {isNarrow && (
@@ -740,6 +978,34 @@ export function App() {
             >
               <Icon.bubble size={17} />
             </button>
+            <button
+              className={`tool-btn ${showNews ? 'on' : ''}`}
+              onClick={() => (showNews ? closeNews() : void openNews('all'))}
+              data-tip={t('Günün haberleri', 'Top stories')}
+              aria-pressed={showNews}
+              aria-label={t('Haberler', 'News')}
+            >
+              <Icon.news size={17} />
+            </button>
+            <button
+              className={`tool-btn ${mirrorMode ? 'on' : ''}`}
+              onClick={() => setMirrorMode(!mirrorMode)}
+              data-tip={mirrorMode ? t('Ayna modunu kapat', 'Turn off mirror') : t('Ayna modu', 'Mirror mode')}
+              aria-pressed={mirrorMode}
+              aria-label={t('Ayna modu', 'Mirror mode')}
+            >
+              <Icon.mirror size={17} />
+            </button>
+            <button
+              className={`tool-btn ${gesturesOn ? 'on' : ''}`}
+              onClick={() => setGesturesOn(!gesturesOn)}
+              data-tip={gesturesOn ? t('El hareketlerini kapat', 'Turn off gestures') : t('El hareketleriyle kontrol', 'Hand gestures')}
+              aria-pressed={gesturesOn}
+              aria-label={t('El hareketleri', 'Hand gestures')}
+            >
+              <Icon.hand size={17} />
+            </button>
+            <span className="toolbar-divider" />
             <button
               className="tool-btn"
               onClick={() => setShowSettings(true)}
@@ -846,6 +1112,54 @@ export function App() {
               </div>
             </div>
           </div>
+
+          {mirrorMode && <MirrorClock tr={isTr} />}
+          {mirrorMode && !showNews && <NewsTicker brief={tickerBrief} tr={isTr} />}
+
+          <AnimatePresence>
+            {showNews && (
+              <NewsPanel
+                key="news"
+                brief={newsBrief}
+                loading={newsLoading}
+                error={newsError}
+                category={newsCategory}
+                onCategory={(c) => { setNewsCategory(c); setNewsSelected(0); }}
+                selected={newsSelected}
+                onSelect={setNewsSelected}
+                onRefresh={() => void loadNews(true)}
+                onClose={closeNews}
+                onRead={readStory}
+                onOpenLink={openExternalLink}
+                tr={isTr}
+              />
+            )}
+          </AnimatePresence>
+
+          <AnimatePresence>
+            {video && (
+              <VideoPanel
+                key="video"
+                videos={video.videos}
+                index={video.index}
+                onIndex={setVideoIndex}
+                onClose={closeVideo}
+                command={videoCmd}
+                onPlayingChange={onVideoPlaying}
+                tr={isTr}
+              />
+            )}
+          </AnimatePresence>
+
+          {gesturesOn && (
+            <GestureHud
+              ready={gestures.ready}
+              error={gestures.error || camera.error}
+              hand={gestures.hand}
+              toast={gestureToast}
+              tr={isTr}
+            />
+          )}
         </main>
 
         {/* Chat panel */}
@@ -1248,6 +1562,84 @@ export function App() {
 
 const sheetSpring = { type: 'spring', bounce: 0, duration: 0.34 } as const;
 
+/** Lock Screen–style clock shown over the camera in mirror mode. */
+function MirrorClock({ tr }: { tr: boolean }) {
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const id = setInterval(() => setNow(new Date()), 1000);
+    return () => clearInterval(id);
+  }, []);
+  const locale = tr ? 'tr-TR' : 'en-US';
+  return (
+    <motion.div className="mirror-clock" initial={{ opacity: 0, y: -8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5 }}>
+      <span className="mirror-date">{now.toLocaleDateString(locale, { weekday: 'long', day: 'numeric', month: 'long' })}</span>
+      <span className="mirror-time">{now.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' })}</span>
+    </motion.div>
+  );
+}
+
+/** Hand-tracking status chip with a hold ring, plus a soft dot that follows the palm. */
+function GestureHud({ ready, error, hand, toast, tr }: {
+  ready: boolean;
+  error: string;
+  hand: { visible: boolean; x: number; y: number; open: boolean; hold: number };
+  toast: { label: string; n: number } | null;
+  tr: boolean;
+}) {
+  const r = 9;
+  const c = 2 * Math.PI * r;
+  const text = error
+    ? error
+    : !ready
+      ? (tr ? 'El takibi hazırlanıyor…' : 'Starting hand tracking…')
+      : hand.visible
+        ? (hand.open ? (tr ? 'Avuç açık · tutun' : 'Open palm · hold') : (tr ? 'El algılandı' : 'Hand detected'))
+        : (tr ? 'Elinizi kameraya gösterin' : 'Show your hand to the camera');
+  return (
+    <>
+      <AnimatePresence>
+        {ready && hand.visible && (
+          <motion.span
+            className={`hand-dot ${hand.open ? 'open' : ''}`}
+            style={{ left: `${hand.x * 100}%`, top: `${hand.y * 100}%` }}
+            initial={{ opacity: 0, scale: 0.5 }}
+            animate={{ opacity: 1, scale: 1 + hand.hold * 0.5 }}
+            exit={{ opacity: 0, scale: 0.5 }}
+            transition={{ type: 'spring', bounce: 0, duration: 0.25 }}
+          />
+        )}
+      </AnimatePresence>
+      <div className="gesture-hud" role="status" aria-live="polite">
+        <AnimatePresence mode="popLayout">
+          {toast && (
+            <motion.div
+              key={toast.n}
+              className="gesture-toast"
+              initial={{ opacity: 0, y: 8, scale: 0.92 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -6, scale: 0.96 }}
+              transition={{ type: 'spring', bounce: 0.2, duration: 0.35 }}
+            >
+              {toast.label}
+            </motion.div>
+          )}
+        </AnimatePresence>
+        <div className={`gesture-chip ${error ? 'error' : hand.visible ? 'live' : ''}`}>
+          <span className="gesture-ring">
+            <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="12" cy="12" r={r} fill="none" stroke="currentColor" strokeOpacity={0.2} strokeWidth={2} />
+              <circle cx="12" cy="12" r={r} fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round"
+                strokeDasharray={c} strokeDashoffset={c * (1 - hand.hold)} transform="rotate(-90 12 12)" />
+            </svg>
+            <Icon.hand size={12} />
+          </span>
+          <span className="gesture-text">{text}</span>
+        </div>
+      </div>
+    </>
+  );
+}
+
 function Sheet({ open, onClose, width = 440, children }: { open: boolean; onClose: () => void; width?: number; children: ReactNode }) {
   useEffect(() => {
     if (!open) return;
@@ -1389,12 +1781,30 @@ const Icon = {
   bolt: ({ size }: IconProps) => <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M13.5 2 4.8 13.2a.6.6 0 0 0 .5 1H11l-1.2 7.4c-.1.6.6.9 1 .4l8.6-11.2a.6.6 0 0 0-.5-1H13l1.5-7.3c.1-.6-.6-.9-1-.5z" /></svg>,
   check: ({ size }: IconProps) => <svg {...svgProps(size)} strokeWidth={2.4}><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>,
   play: ({ size }: IconProps) => <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4.6v14.8a1 1 0 0 0 1.5.9l12-7.4a1 1 0 0 0 0-1.8l-12-7.4A1 1 0 0 0 7 4.6z" /></svg>,
+  news: ({ size }: IconProps) => <svg {...svgProps(size)}><path d="M4 5.5A1.5 1.5 0 0 1 5.5 4h10A1.5 1.5 0 0 1 17 5.5V18a2 2 0 0 0 2 2H6a2 2 0 0 1-2-2z" /><path d="M17 9h2.5A1.5 1.5 0 0 1 21 10.5V18a2 2 0 0 1-2 2M7.5 8h6M7.5 11.5h6M7.5 15h4" /></svg>,
+  mirror: ({ size }: IconProps) => <svg {...svgProps(size)}><rect x="3" y="4" width="18" height="16" rx="3.5" /><circle cx="12" cy="10.5" r="2.6" /><path d="M7.5 20a4.8 4.8 0 0 1 9 0" /></svg>,
+  hand: ({ size }: IconProps) => <svg {...svgProps(size)}><path d="M8 13V5.8a1.4 1.4 0 0 1 2.8 0V11M10.8 10.5V4.4a1.4 1.4 0 0 1 2.8 0v6.1M13.6 10.5V5.6a1.4 1.4 0 0 1 2.8 0v6.6M16.4 9.2a1.4 1.4 0 0 1 2.8 0V14a7 7 0 0 1-7 7h-.5a6.5 6.5 0 0 1-5.2-2.6l-2.4-3.3a1.45 1.45 0 0 1 2.3-1.75L8 15" /></svg>,
 };
 
 /* System Settings–style tool icons: white filled glyph on a colored squircle tile.
    Cut-outs use evenodd so the tile color shows through, like SF Symbols ".fill". */
 const glyph = { width: 16, height: 16, viewBox: '0 0 24 24', fill: '#fff', 'aria-hidden': true } as const;
 const ToolGlyph = {
+  news: () => (
+    <svg {...glyph}>
+      <path fillRule="evenodd" d="M5 3h10.5A2.5 2.5 0 0 1 18 5.5V8h1.5A2.5 2.5 0 0 1 22 10.5v7a3.5 3.5 0 0 1-3.5 3.5h-13A3.5 3.5 0 0 1 2 17.5V6a3 3 0 0 1 3-3zm13 6.8v7.7a1.6 1.6 0 0 0 1.4 1.6 1.7 1.7 0 0 0 .8-1.5v-6.6a1.2 1.2 0 0 0-1.2-1.2zM6.5 7a.9.9 0 0 0 0 1.8h7a.9.9 0 0 0 0-1.8zm0 3.6a.9.9 0 0 0 0 1.8h7a.9.9 0 0 0 0-1.8zm0 3.6a.9.9 0 0 0 0 1.8h4.5a.9.9 0 0 0 0-1.8z" />
+    </svg>
+  ),
+  mirror: () => (
+    <svg {...glyph}>
+      <path fillRule="evenodd" d="M6 3h12a3.5 3.5 0 0 1 3.5 3.5v11A3.5 3.5 0 0 1 18 21H6a3.5 3.5 0 0 1-3.5-3.5v-11A3.5 3.5 0 0 1 6 3zm6 10.4a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm-5.2 5.8h10.4a5.4 5.4 0 0 0-10.4 0z" />
+    </svg>
+  ),
+  hand: () => (
+    <svg {...glyph}>
+      <path d="M10.6 3.2c.9 0 1.6.7 1.6 1.6v5.4h.6V5.6a1.6 1.6 0 0 1 3.2 0v5.2h.6V7.6a1.6 1.6 0 0 1 3.2 0v6.6a7.6 7.6 0 0 1-7.6 7.6h-.7a6.9 6.9 0 0 1-5.6-2.9l-2.6-3.6a1.6 1.6 0 0 1 2.5-2l1.3 1.4V6.4a1.6 1.6 0 0 1 3.2 0v3.8h.6V4.8c0-.9.7-1.6 1.7-1.6z" />
+    </svg>
+  ),
   bolt: () => (
     <svg {...glyph}>
       <path d="M13.6 2.2 5.3 13a.7.7 0 0 0 .55 1.13H11l-1.15 7.1c-.1.62.68.95 1.06.45l8.3-10.8a.7.7 0 0 0-.55-1.13H13.4l1.25-7.06c.1-.6-.66-.93-1.05-.49z" />
