@@ -2924,34 +2924,43 @@ html.is-mini #app {
 .app-container.mirror-on .gesture-hud { bottom: 64px; }
 
 .gesture-chip {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 8px;
-  padding: 5px 12px 5px 5px;
-  border-radius: 999px;
-  background: rgba(30, 30, 32, 0.7);
+  gap: 9px;
+  height: 36px;
+  padding: 0 14px 0 5px;
+  border-radius: 18px;
+  background: rgba(30, 30, 32, 0.72);
   backdrop-filter: blur(30px) saturate(180%);
   -webkit-backdrop-filter: blur(30px) saturate(180%);
   border: 0.5px solid rgba(255, 255, 255, 0.12);
-  font-size: 12px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3);
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1;
   color: var(--label-2);
-  max-width: 360px;
+  max-width: 380px;
 }
 
+/* Icon tile: a filled circle with the hand glyph centred in it */
 .gesture-ring {
-  position: relative;
-  width: 24px;
-  height: 24px;
-  display: grid;
-  place-items: center;
-  color: var(--label-3);
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--fill-2);
+  color: var(--label-2);
   flex-shrink: 0;
+  transition: background 0.2s var(--ease-out), color 0.2s var(--ease-out);
 }
 
-.gesture-ring svg:first-child { position: absolute; inset: 0; }
-.gesture-chip.live .gesture-ring { color: var(--green); }
+.gesture-ring svg { display: block; }
+.gesture-chip.live .gesture-ring { background: color-mix(in srgb, var(--green) 24%, transparent); color: var(--green); }
+.gesture-chip.error .gesture-ring { background: color-mix(in srgb, var(--red) 22%, transparent); color: var(--red); }
 .gesture-chip.error { color: var(--red); }
-.gesture-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gesture-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-top: 1px; }
 
 .gesture-toast {
   padding: 8px 15px;
@@ -3023,7 +3032,7 @@ html.is-mini #app {
   filter: brightness(1.12);
 }
 
-.gesture-chip.pressed .gesture-ring { color: var(--blue); }
+.gesture-chip.pressed .gesture-ring { background: var(--blue); color: #fff; }
 
 /* ==========================================================================
    Narrow windows
