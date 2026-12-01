@@ -54,3 +54,6 @@ data/*.db
 data/backups/*.db
 prisma/*.db
 prisma/prisma/*.db
+
+# Generated from node_modules by scripts/copy-mediapipe.mjs
+public/mediapipe/

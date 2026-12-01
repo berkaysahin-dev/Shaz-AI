@@ -53,6 +53,21 @@
 - **Start with Windows:** Optional background autostart at login (configurable in Settings or the tray menu).
 - **Mobile Remote (LAN):** Connect a phone on the same Wi-Fi network via QR code to view status and send commands.
 
+### 7. In-App YouTube Player
+- **Plays inside Shaz:** "Play the Avengers trailer" or "put on some lo-fi" searches YouTube and plays the top result in a floating, draggable glass window, no browser needed.
+- **Voice control:** Pause, resume, mute, next / previous video and close by voice; the "More videos" strip shows the other results.
+- **Smart ducking:** The video turns down while Shaz listens or talks, and Shaz waits for "Hey Shaz" instead of mistaking the video's sound for a request.
+
+### 8. Daily News Briefing with Source Comparison
+- **Turkish outlets:** Headlines from BBC Türkçe, Anadolu Ajansı, TRT Haber, NTV, Habertürk, Sözcü, Cumhuriyet, DW Türkçe and Euronews.
+- **Grouped by story:** Gemini merges headlines about the same event, ranks the day's top stories by category and reads a short spoken briefing.
+- **Source comparison:** For each story, see how every outlet framed it (emphasis, tone, what was left out), with links to the originals.
+
+### 9. Hand Gestures & Mirror Mode
+- **Air pointer:** On-device hand tracking (Google MediaPipe, nothing leaves the PC) turns your hand into a pointer. Close your fingers (thumb and index together, or a fist) to click whatever is under it: buttons, tabs, cards, the video.
+- **Gestures:** A fast sweep with an open hand moves to the next / previous video or story; waving closes the open panel.
+- **Mirror mode:** The webcam fills the window behind a Lock Screen–style clock and a scrolling headline ticker, with panels floating on top.
+
 ---
 
 ## Tech Stack

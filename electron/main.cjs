@@ -3,10 +3,12 @@ const path = require('path');
 const http = require('http');
 const os = require('os');
 const crypto = require('crypto');
+const { registerMediaHandlers } = require('./media.cjs');
 
 const isDev = process.env.NODE_ENV === 'development';
 
 let mainWindow;
+let mediaHandlersRegistered = false;
 let tray = null;
 let lastCpuSample = null;
 let cpuLoad = 0;
@@ -488,9 +490,14 @@ function createWindow() {
   // Microphone/camera for our own UI only; everything else is refused
   const ses = mainWindow.webContents.session;
   ses.setPermissionRequestHandler((_wc, permission, callback) => {
-    callback(['media', 'audioCapture', 'videoCapture', 'notifications', 'clipboard-sanitized-write'].includes(permission));
+    // fullscreen: the in-app YouTube player's full-screen button
+    callback(['media', 'audioCapture', 'videoCapture', 'notifications', 'clipboard-sanitized-write', 'fullscreen'].includes(permission));
   });
-  ses.setPermissionCheckHandler((_wc, permission) => ['media', 'audioCapture', 'videoCapture', 'notifications'].includes(permission));
+  ses.setPermissionCheckHandler((_wc, permission) => ['media', 'audioCapture', 'videoCapture', 'notifications', 'fullscreen'].includes(permission));
+  if (!mediaHandlersRegistered) {
+    mediaHandlersRegistered = true;
+    registerMediaHandlers(ipcMain, ses);
+  }
 
   if (isDev) {
     mainWindow.loadURL('https://localhost:5173');

@@ -53,6 +53,21 @@
 - **Windows ile Başlatma:** Oturum açılışında arka planda başlatma (Ayarlar veya tepsi menüsünden yönetilebilir).
 - **Mobil Uzaktan Erişim (LAN):** Aynı Wi-Fi ağındaki telefondan QR kod ile bağlanıp durum takibi ve komut gönderimi.
 
+### 7. Uygulama İçi YouTube Oynatıcı
+- **Shaz'ın içinde oynar:** "Avengers fragmanını aç" ya da "lo-fi müzik aç" dediğinizde YouTube'da arar ve ilk sonucu sürüklenebilir, yüzen bir cam pencerede oynatır; tarayıcı açılmaz.
+- **Sesle kontrol:** Duraklat, devam ettir, sessize al, sonraki / önceki video ve kapat. "Diğer videolar" şeridinde öteki sonuçlar görünür.
+- **Akıllı ses kısma:** Shaz dinlerken veya konuşurken video kısılır; videonun sesini komut sanmamak için Shaz bu sırada "Hey Shaz" bekler.
+
+### 8. Günün Haberleri ve Kaynak Karşılaştırması
+- **Türk kaynakları:** BBC Türkçe, Anadolu Ajansı, TRT Haber, NTV, Habertürk, Sözcü, Cumhuriyet, DW Türkçe ve Euronews başlıkları.
+- **Hikâyelere göre gruplama:** Gemini aynı olayı anlatan başlıkları birleştirir, günün önemli haberlerini kategorilere ayırır ve kısa bir sesli özet okur.
+- **Kaynak karşılaştırması:** Her haberde kaynakların olayı nasıl verdiğini (vurgu, ton, atlanan ayrıntılar) görür, orijinal habere tek tıkla gidersiniz.
+
+### 9. El Hareketleri ve Ayna Modu
+- **Havada imleç:** Cihaz üzerinde el takibi (Google MediaPipe, görüntü bilgisayardan çıkmaz) elinizi bir imlece çevirir. Parmaklarınızı kapatınca (başparmak ile işaret parmağını birleştirmek ya da yumruk) imlecin altındaki düğmeye, sekmeye, karta veya videoya tıklanır.
+- **Hareketler:** Açık elle hızlı bir kaydırma sonraki/önceki video ya da habere geçer; el sallamak açık paneli kapatır.
+- **Ayna modu:** Kamera görüntüsü pencerenin arka planı olur; kilit ekranı tarzı saat ve kayan haber bandı üzerinde paneller yüzer.
+
 ---
 
 ## Teknoloji Yığını

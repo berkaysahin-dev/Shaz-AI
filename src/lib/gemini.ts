@@ -151,6 +151,8 @@ interface GenerateOptions {
   temperature?: number;
   signal?: AbortSignal;
   deadlineMs?: number;
+  /** Per-request limit; long JSON jobs (news grouping) need more than a chat reply */
+  requestTimeoutMs?: number;
 }
 
 export async function generate(opts: GenerateOptions): Promise<GenerateResult> {
@@ -171,7 +173,7 @@ export async function generate(opts: GenerateOptions): Promise<GenerateResult> {
       const controller = new AbortController();
       const onAbort = () => controller.abort();
       opts.signal?.addEventListener('abort', onAbort);
-      const timer = setTimeout(() => controller.abort(), Math.min(remaining, GEMINI_CONFIG.REQUEST_TIMEOUT_MS));
+      const timer = setTimeout(() => controller.abort(), Math.min(remaining, opts.requestTimeoutMs ?? GEMINI_CONFIG.REQUEST_TIMEOUT_MS));
 
       const body: any = {
         contents: opts.contents,
