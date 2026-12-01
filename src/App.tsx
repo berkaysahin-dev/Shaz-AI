@@ -12,7 +12,7 @@ import { NewsPanel, NewsTicker, storiesFor } from './components/NewsPanel';
 import { searchYouTube, type PlayerCommand, type YouTubeVideo } from './lib/youtube';
 import { loadNewsBrief, fetchHeadlines, cachedBrief, categoryLabel, type NewsBrief, type NewsCategory, type NewsStory } from './lib/news';
 import { useCameraStream } from './hooks/useCameraStream';
-import { useHandGestures, type Gesture } from './hooks/useHandGestures';
+import { useHandGestures, useHandState, type Gesture, type HandStore } from './hooks/useHandGestures';
 
 // Viewport width, for the few layout decisions CSS can't make (animated panel width)
 function useViewportWidth() {
@@ -701,7 +701,25 @@ export function App() {
     if (g === 'wave' && (status === 'speaking' || status === 'processing' || status === 'listening')) { stopVoiceChat(); showGesture('stop'); return; }
     if (g === 'swipe-left' || g === 'swipe-right') { void openNews('all'); showGesture('news'); }
   };
-  const gestures = useHandGestures({ enabled: gesturesOn, stream: camera.stream, onGesture: handleGesture });
+  // Closing the fingers presses whatever is under the air pointer, like a mouse click
+  const [clickFx, setClickFx] = useState<{ x: number; y: number; n: number } | null>(null);
+  const handleHandClick = (x: number, y: number) => {
+    setClickFx(f => ({ x, y, n: (f?.n || 0) + 1 }));
+    const target = handTargetAt(x, y);
+    if (!target) return;
+    playShazSound('success');
+    if (target.tagName === 'IFRAME') { sendVideo('toggle'); showGesture('pause'); return; }
+    if (target.matches('input, textarea, select')) { (target as HTMLInputElement).focus(); return; }
+    const cx = x * window.innerWidth;
+    const cy = y * window.innerHeight;
+    const opts = { bubbles: true, cancelable: true, clientX: cx, clientY: cy, view: window } as const;
+    target.dispatchEvent(new PointerEvent('pointerdown', { ...opts, pointerId: 1, isPrimary: true }));
+    target.dispatchEvent(new MouseEvent('mousedown', opts));
+    target.dispatchEvent(new PointerEvent('pointerup', { ...opts, pointerId: 1, isPrimary: true }));
+    target.dispatchEvent(new MouseEvent('mouseup', opts));
+    target.dispatchEvent(new MouseEvent('click', opts));
+  };
+  const gestures = useHandGestures({ enabled: gesturesOn, stream: camera.stream, onGesture: handleGesture, onClick: handleHandClick });
 
   const isActive = status === 'listening' || status === 'speaking' || status === 'processing';
 
@@ -1155,7 +1173,7 @@ export function App() {
             <GestureHud
               ready={gestures.ready}
               error={gestures.error || camera.error}
-              hand={gestures.hand}
+              store={gestures.store}
               toast={gestureToast}
               tr={isTr}
             />
@@ -1274,6 +1292,8 @@ export function App() {
           )}
         </AnimatePresence>
       </div>
+
+      {gesturesOn && gestures.ready && <HandCursor store={gestures.store} clickFx={clickFx} />}
 
       {/* Notes */}
       <Sheet open={showNotes} onClose={() => setShowNotes(false)} width={480}>
@@ -1578,65 +1598,98 @@ function MirrorClock({ tr }: { tr: boolean }) {
   );
 }
 
-/** Hand-tracking status chip with a hold ring, plus a soft dot that follows the palm. */
-function GestureHud({ ready, error, hand, toast, tr }: {
+/** Elements the air pointer can press */
+const HAND_TARGETS = 'button, a[href], [role="button"], [role="tab"], [role="switch"], [role="radio"], input, select, textarea, label, iframe';
+
+function handTargetAt(x: number, y: number): HTMLElement | null {
+  const el = document.elementFromPoint(x * window.innerWidth, y * window.innerHeight) as HTMLElement | null;
+  return (el?.closest(HAND_TARGETS) as HTMLElement | null) ?? null;
+}
+
+/**
+ * Air pointer drawn over the whole window. It highlights what it is over and
+ * shows a press ring while the fingers are closed.
+ */
+function HandCursor({ store, clickFx }: { store: HandStore; clickFx: { x: number; y: number; n: number } | null }) {
+  const hand = useHandState(store);
+  const hovered = useRef<HTMLElement | null>(null);
+
+  // Hover highlight on the control under the pointer, like a mouse
+  useEffect(() => {
+    const next = hand.visible ? handTargetAt(hand.x, hand.y) : null;
+    if (next === hovered.current) return;
+    hovered.current?.classList.remove('hand-hover');
+    next?.classList.add('hand-hover');
+    hovered.current = next;
+  }, [hand.visible, hand.x, hand.y]);
+  useEffect(() => () => { hovered.current?.classList.remove('hand-hover'); }, []);
+
+  return (
+    <>
+      {hand.visible && (
+        <span
+          className={`hand-cursor ${hand.pressed ? 'pressed' : ''} ${hovered.current ? 'over' : ''}`}
+          style={{ transform: `translate(${hand.x * window.innerWidth}px, ${hand.y * window.innerHeight}px)` }}
+          aria-hidden="true"
+        />
+      )}
+      <AnimatePresence>
+        {clickFx && (
+          <motion.span
+            key={clickFx.n}
+            className="hand-click-fx"
+            style={{ left: clickFx.x * window.innerWidth, top: clickFx.y * window.innerHeight }}
+            initial={{ opacity: 0.9, scale: 0.4 }}
+            animate={{ opacity: 0, scale: 1.8 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
+            aria-hidden="true"
+          />
+        )}
+      </AnimatePresence>
+    </>
+  );
+}
+
+/** Hand-tracking status chip and the toast that names the last gesture. */
+function GestureHud({ ready, error, store, toast, tr }: {
   ready: boolean;
   error: string;
-  hand: { visible: boolean; x: number; y: number; open: boolean; hold: number };
+  store: HandStore;
   toast: { label: string; n: number } | null;
   tr: boolean;
 }) {
-  const r = 9;
-  const c = 2 * Math.PI * r;
+  const hand = useHandState(store);
   const text = error
     ? error
     : !ready
       ? (tr ? 'El takibi hazırlanıyor…' : 'Starting hand tracking…')
       : hand.visible
-        ? (hand.open ? (tr ? 'Avuç açık · tutun' : 'Open palm · hold') : (tr ? 'El algılandı' : 'Hand detected'))
+        ? (hand.pressed
+          ? (tr ? 'Tıklandı' : 'Click')
+          : (tr ? 'İmleç elinizde · parmakları kapatınca tıklar' : 'Pointer active · close your fingers to click'))
         : (tr ? 'Elinizi kameraya gösterin' : 'Show your hand to the camera');
   return (
-    <>
-      <AnimatePresence>
-        {ready && hand.visible && (
-          <motion.span
-            className={`hand-dot ${hand.open ? 'open' : ''}`}
-            style={{ left: `${hand.x * 100}%`, top: `${hand.y * 100}%` }}
-            initial={{ opacity: 0, scale: 0.5 }}
-            animate={{ opacity: 1, scale: 1 + hand.hold * 0.5 }}
-            exit={{ opacity: 0, scale: 0.5 }}
-            transition={{ type: 'spring', bounce: 0, duration: 0.25 }}
-          />
+    <div className="gesture-hud" role="status" aria-live="polite">
+      <AnimatePresence mode="popLayout">
+        {toast && (
+          <motion.div
+            key={toast.n}
+            className="gesture-toast"
+            initial={{ opacity: 0, y: 8, scale: 0.92 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -6, scale: 0.96 }}
+            transition={{ type: 'spring', bounce: 0.2, duration: 0.35 }}
+          >
+            {toast.label}
+          </motion.div>
         )}
       </AnimatePresence>
-      <div className="gesture-hud" role="status" aria-live="polite">
-        <AnimatePresence mode="popLayout">
-          {toast && (
-            <motion.div
-              key={toast.n}
-              className="gesture-toast"
-              initial={{ opacity: 0, y: 8, scale: 0.92 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: -6, scale: 0.96 }}
-              transition={{ type: 'spring', bounce: 0.2, duration: 0.35 }}
-            >
-              {toast.label}
-            </motion.div>
-          )}
-        </AnimatePresence>
-        <div className={`gesture-chip ${error ? 'error' : hand.visible ? 'live' : ''}`}>
-          <span className="gesture-ring">
-            <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true">
-              <circle cx="12" cy="12" r={r} fill="none" stroke="currentColor" strokeOpacity={0.2} strokeWidth={2} />
-              <circle cx="12" cy="12" r={r} fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round"
-                strokeDasharray={c} strokeDashoffset={c * (1 - hand.hold)} transform="rotate(-90 12 12)" />
-            </svg>
-            <Icon.hand size={12} />
-          </span>
-          <span className="gesture-text">{text}</span>
-        </div>
+      <div className={`gesture-chip ${error ? 'error' : hand.visible ? 'live' : ''} ${hand.pressed ? 'pressed' : ''}`}>
+        <span className="gesture-ring"><Icon.hand size={13} /></span>
+        <span className="gesture-text">{text}</span>
       </div>
-    </>
+    </div>
   );
 }
 

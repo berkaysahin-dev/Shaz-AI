@@ -64,7 +64,8 @@
 - **Kaynak karşılaştırması:** Her haberde kaynakların olayı nasıl verdiğini (vurgu, ton, atlanan ayrıntılar) görür, orijinal habere tek tıkla gidersiniz.
 
 ### 9. El Hareketleri ve Ayna Modu
-- **Dokunmadan kontrol:** Cihaz üzerinde el takibi (Google MediaPipe, görüntü bilgisayardan çıkmaz). Elinizi sağa/sola kaydırarak video veya haber değiştirin, açık avucunuzu tutarak duraklatın ya da okutun, el sallayarak kapatın.
+- **Havada imleç:** Cihaz üzerinde el takibi (Google MediaPipe, görüntü bilgisayardan çıkmaz) elinizi bir imlece çevirir. Parmaklarınızı kapatınca (başparmak ile işaret parmağını birleştirmek ya da yumruk) imlecin altındaki düğmeye, sekmeye, karta veya videoya tıklanır.
+- **Hareketler:** Açık elle hızlı bir kaydırma sonraki/önceki video ya da habere geçer; el sallamak açık paneli kapatır.
 - **Ayna modu:** Kamera görüntüsü pencerenin arka planı olur; kilit ekranı tarzı saat ve kayan haber bandı üzerinde paneller yüzer.
 
 ---

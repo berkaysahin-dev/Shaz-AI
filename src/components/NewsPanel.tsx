@@ -189,7 +189,7 @@ export function NewsPanel({ brief, loading, error, category, onCategory, selecte
               : (tr ? `${sourceCount} kaynaktan son başlıklar` : `Latest headlines from ${sourceCount} outlets`)}
             {brief.failed.length > 0 && ` · ${tr ? 'ulaşılamadı' : 'unreachable'}: ${brief.failed.join(', ')}`}
           </span>
-          <span className="np-footer-note">{tr ? 'İpucu: elinizi sağa/sola kaydırın, avuç açınca okunur' : 'Tip: swipe left/right, open palm to read'}</span>
+          <span className="np-footer-note">{tr ? 'İpucu: elinizle imleci gezdirin, parmaklarınızı kapatınca tıklanır · hızlı kaydırma: sonraki haber' : 'Tip: move the pointer with your hand, close your fingers to click · fast swipe: next story'}</span>
         </footer>
       )}
     </motion.div>

@@ -14,8 +14,10 @@ export interface HandSample {
 }
 
 export const GESTURE_TUNING = {
-  swipeWindowMs: 480,
-  swipeMinDx: 0.2,
+  // A swipe is a deliberate, fast sweep with an open hand, so moving the air pointer
+  // across the window does not count as one
+  swipeWindowMs: 400,
+  swipeMinDx: 0.3,
   waveWindowMs: 1300,
   waveStep: 0.035,
   waveReversals: 3,
@@ -27,6 +29,10 @@ export const GESTURE_TUNING = {
 };
 
 export class GestureTracker {
+  /** palm: report an open palm held still (off when the hand also drives a pointer) */
+  private readonly opts: { palm?: boolean };
+  constructor(opts: { palm?: boolean } = {}) { this.opts = opts; }
+
   private history: HandSample[] = [];
   private cooldownUntil = 0;
   private palmLatched = false;
@@ -76,7 +82,7 @@ export class GestureTracker {
     this.hold = 0;
 
     // Palm hold: open and nearly still
-    if (cur.open && !this.palmLatched) {
+    if (this.opts.palm !== false && cur.open && !this.palmLatched) {
       const recent = h.filter(s => now - s.t <= T.holdMs);
       const span = recent[recent.length - 1].t - recent[0].t;
       const xs = recent.map(s => s.x), ys = recent.map(s => s.y);
@@ -116,7 +122,8 @@ export class GestureTracker {
         const step = sw[i].x - sw[i - 1].x;
         if (Math.sign(step) !== Math.sign(dx)) backtrack += Math.abs(step);
       }
-      if (Math.abs(dx) > T.swipeMinDx && Math.abs(dy) < Math.abs(dx) * 0.6 && backtrack < 0.04) {
+      const openShare = sw.filter(s => s.open).length / sw.length;
+      if (Math.abs(dx) > T.swipeMinDx && Math.abs(dy) < Math.abs(dx) * 0.6 && backtrack < 0.04 && openShare >= 0.6) {
         return dx > 0 ? 'swipe-right' : 'swipe-left';
       }
     }

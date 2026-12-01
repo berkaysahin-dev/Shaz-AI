@@ -2966,21 +2966,64 @@ html.is-mini #app {
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
 }
 
-.hand-dot {
-  position: absolute;
-  width: 22px;
-  height: 22px;
-  margin: -11px 0 0 -11px;
+.hand-cursor {
+  position: fixed;
+  left: 0;
+  top: 0;
+  width: 26px;
+  height: 26px;
+  margin: -13px 0 0 -13px;
   border-radius: 50%;
-  border: 2px solid rgba(255, 255, 255, 0.85);
-  background: rgba(255, 255, 255, 0.1);
-  box-shadow: 0 0 18px rgba(100, 210, 255, 0.45);
+  border: 2px solid rgba(255, 255, 255, 0.92);
+  background: rgba(255, 255, 255, 0.14);
+  box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.35), 0 4px 18px rgba(0, 0, 0, 0.35);
   pointer-events: none;
-  z-index: 140;
-  transition: left 0.08s linear, top 0.08s linear, border-color 0.2s;
+  z-index: 2147483000;
+  will-change: transform;
+  transition: width 0.15s var(--ease-out), height 0.15s var(--ease-out), margin 0.15s var(--ease-out), background 0.15s, border-color 0.15s;
 }
 
-.hand-dot.open { border-color: var(--teal); }
+.hand-cursor::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 5px;
+  height: 5px;
+  margin: -2.5px 0 0 -2.5px;
+  border-radius: 50%;
+  background: #fff;
+}
+
+.hand-cursor.over { border-color: var(--blue); background: color-mix(in srgb, var(--blue) 26%, transparent); }
+
+.hand-cursor.pressed {
+  width: 18px;
+  height: 18px;
+  margin: -9px 0 0 -9px;
+  background: var(--blue);
+  border-color: #fff;
+}
+
+.hand-click-fx {
+  position: fixed;
+  width: 44px;
+  height: 44px;
+  margin: -22px 0 0 -22px;
+  border-radius: 50%;
+  border: 2px solid var(--blue);
+  pointer-events: none;
+  z-index: 2147483000;
+}
+
+/* The control under the air pointer lights up like a hovered button */
+.hand-hover {
+  outline: 2px solid color-mix(in srgb, var(--blue) 75%, transparent) !important;
+  outline-offset: 2px;
+  filter: brightness(1.12);
+}
+
+.gesture-chip.pressed .gesture-ring { color: var(--blue); }
 
 /* ==========================================================================
    Narrow windows
