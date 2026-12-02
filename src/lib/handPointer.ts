@@ -7,8 +7,27 @@ export interface PointerSample {
   /** Knuckle point in mirrored camera space, 0..1 (stays put while the fingers close) */
   x: number;
   y: number;
-  /** Raw per-frame reading: thumb and index tips touching, or a fist */
+  /** Raw per-frame reading: thumb and index tips touching (see pinchClosed) */
   closed: boolean;
+  /** Thumb-to-index distance over palm length; only a pinch from a clearly open hand clicks */
+  ratio?: number;
+}
+
+/**
+ * Pinch thresholds on thumb-to-index distance over palm length (3D world landmarks).
+ * Measured on a real webcam: a deliberate pinch reads 0.1–0.25, a relaxed or half-curled
+ * hand drifts around 0.3–0.45, an open hand 0.7+.
+ */
+export const PINCH = {
+  press: 0.25,
+  release: 0.45,
+  /** The hand counts as clearly open above this; a click needs it shortly before the pinch */
+  open: 0.6,
+};
+
+/** Hysteresis on the pinch ratio, one frame at a time. */
+export function pinchClosed(ratio: number, wasClosed: boolean): boolean {
+  return wasClosed ? ratio < PINCH.release : ratio < PINCH.press;
 }
 
 export interface PointerState {
@@ -23,22 +42,30 @@ export interface PointerState {
 }
 
 export const POINTER_TUNING = {
-  // Only the middle of the camera frame is needed to reach every corner of the window
-  boxX: [0.2, 0.8] as [number, number],
-  boxY: [0.16, 0.7] as [number, number],
+  // Only the middle of the camera frame is needed to reach every corner of the window.
+  // Kept well inside the frame: reaching the window edge must never push the fingers out
+  // of the picture, where tracking falls apart (this broke the right-hand side before).
+  boxX: [0.3, 0.7] as [number, number],
+  boxY: [0.24, 0.64] as [number, number],
   // One Euro filter (window units / Hz): low cutoff kills jitter on a still hand,
-  // beta lets fast moves through without lag
-  minCutoff: 0.9,
-  beta: 2.4,
+  // beta lets fast moves through without lag. No dead zone: it makes the pointer stick and jump.
+  minCutoff: 0.5,
+  beta: 2.0,
   dCutoff: 1.0,
-  /** Moves smaller than this (window units) are camera noise: the pointer stays put */
-  deadZone: 0.0045,
   /** The hand must be tracked this long before the pointer appears and can click */
-  settleMs: 260,
-  /** A close must last this long to count (single-frame misreads are ignored) */
+  settleMs: 220,
+  /** A pinch must last this long to count (single-frame misreads are ignored) */
   closeMs: 90,
   /** ...and the hand must have been open at least this long before it */
-  armMs: 260,
+  armMs: 220,
+  /** ...and clearly open (ratio above PINCH.open) no longer ago than this: a deliberate pinch is quick */
+  intentMs: 700,
+  /** A gap in tracking longer than this disarms clicking until the hand is seen open again */
+  gapMs: 150,
+  /** A pinch that starts while the hand is sweeping faster than this (windows/s) is not a click */
+  maxClickSpeed: 1.1,
+  /** The pointer holds still this long after a press, then follows the hand again */
+  freezeMs: 350,
   /** An open hand must last this long to release a press */
   releaseMs: 140,
   /** Clicks land where the pointer was this long before the fingers started closing */
@@ -89,6 +116,20 @@ export class HandPointer {
   private lastClick = -Infinity;
   /** How long the hand was open before the current close began */
   private lastOpenRun = 0;
+  private pressedAt = 0;
+  /** Last time the hand was seen clearly open */
+  private lastWideOpen = -Infinity;
+
+  /** Fastest pointer speed (window widths per second) from 150 ms before `t` until now */
+  private speedAround(t: number): number {
+    const pts = this.trail.filter(p => p.t >= t - 150);
+    let max = 0;
+    for (let i = 1; i < pts.length; i++) {
+      const j = Math.max(0, i - 3); // over ~100 ms steps, so single-frame noise does not count
+      max = Math.max(max, Math.hypot(pts[i].x - pts[j].x, pts[i].y - pts[j].y) / Math.max(0.033, (pts[i].t - pts[j].t) / 1000));
+    }
+    return max;
+  }
 
   reset() {
     this.fx.reset();
@@ -99,19 +140,31 @@ export class HandPointer {
     this.openSince = 0;
     this.closedSince = 0;
     this.lastOpenRun = 0;
+    this.lastWideOpen = -Infinity;
   }
 
   update(s: PointerSample): PointerState {
     const T = POINTER_TUNING;
     if (!this.firstSeen) this.firstSeen = s.t;
+    // The hand vanished for a moment: what it was doing before no longer counts.
+    // (It often comes back already pinched, which used to click by itself.)
+    if (this.lastT && s.t - this.lastT > T.gapMs) {
+      this.openSince = 0;
+      this.lastOpenRun = 0;
+      this.closedSince = 0;
+      this.lastWideOpen = -Infinity;
+    }
+    const ratio = s.ratio ?? (s.closed ? 0.1 : 0.9);
+    if (ratio >= PINCH.open) this.lastWideOpen = s.t;
     const dt = Math.max(0.008, (s.t - (this.lastT || s.t - 33)) / 1000);
     this.lastT = s.t;
 
     const target = mapToWindow(s.x, s.y);
     const fx = this.fx.filter(target.x, dt);
     const fy = this.fy.filter(target.y, dt);
-    // Frozen while pressed, so closing the fingers never drags the pointer off the button
-    if (!this.pressed && (this.trail.length === 0 || Math.hypot(fx - this.px, fy - this.py) > T.deadZone)) {
+    // Held still briefly after a press, so pinching never drags the pointer off the button.
+    // Only briefly: a hand misread as pinched for long must not leave a dead pointer.
+    if (!this.pressed || s.t - this.pressedAt > T.freezeMs) {
       this.px = fx;
       this.py = fy;
     }
@@ -127,8 +180,11 @@ export class HandPointer {
       if (!this.closedSince) this.closedSince = s.t;
       if (!this.pressed && s.t - this.closedSince >= T.closeMs) {
         this.pressed = true;
+        this.pressedAt = s.t;
         const armedFor = this.lastOpenRun;
-        if (active && armedFor >= T.armMs && s.t - this.lastClick >= T.debounceMs) {
+        const calm = this.speedAround(this.closedSince) <= T.maxClickSpeed;
+        const deliberate = this.closedSince - this.lastWideOpen <= T.intentMs;
+        if (active && calm && deliberate && armedFor >= T.armMs && s.t - this.lastClick >= T.debounceMs) {
           // Aim at where the pointer was just before the fingers began to close
           const aimT = this.closedSince - T.aimLagMs;
           const aim = [...this.trail].reverse().find(p => p.t <= aimT) || this.trail[0];
