@@ -278,12 +278,20 @@ const APP_COMMANDS = [
 let miniWindow = null;
 let miniSize = { width: 300, height: 40 };
 let lastShazState = null;
+/** UI language reported by the main page, so the tray and notifications follow it */
+let uiTr = true;
+const L = (tr, en) => (uiTr ? tr : en);
 
 // The menu's position is kept as its top-center point, so it stays put while its width changes
-function placeMini() {
+// fromSaved: place from the saved spot (on creation, or "re-centre" with nothing saved).
+// Otherwise keep it where it is now, only resized and kept on screen. Re-reading the saved
+// spot on every resize threw the menu back to its old monitor whenever it was dragged onto
+// a screen with different scaling (the size changes by a pixel there).
+function placeMini(fromSaved = false) {
   if (!miniWindow || miniWindow.isDestroyed()) return;
   const { screen } = require('electron');
-  const saved = appSettings.miniPos;
+  const cur = miniWindow.getBounds();
+  const saved = fromSaved ? appSettings.miniPos : { cx: cur.x + cur.width / 2, y: cur.y };
   const display = saved ? screen.getDisplayNearestPoint({ x: Math.round(saved.cx), y: Math.round(saved.y) }) : screen.getPrimaryDisplay();
   const wa = display.workArea;
   const cx = saved ? saved.cx : wa.x + wa.width / 2;
@@ -337,7 +345,7 @@ function createMiniBar() {
   miniWindow.webContents.on('did-finish-load', () => {
     if (lastShazState) miniWindow.webContents.send('shaz-state', lastShazState);
   });
-  miniWindow.once('ready-to-show', () => { placeMini(); miniWindow.showInactive(); });
+  miniWindow.once('ready-to-show', () => { placeMini(true); miniWindow.showInactive(); });
   miniWindow.on('closed', () => { miniWindow = null; });
 }
 
@@ -372,18 +380,18 @@ function refreshTrayMenu() {
 function trayTemplate() {
   return [
       {
-        label: 'Shaz’ı Aç',
+        label: L('Shaz’ı Aç', 'Open Shaz'),
         click: () => bringWindowToFront()
       },
       {
-        label: 'Dinlemeyi Başlat (Alt+Space)',
+        label: L('Dinlemeyi Başlat (Alt+Space)', 'Start listening (Alt+Space)'),
         click: () => {
           bringWindowToFront();
           if (mainWindow) mainWindow.webContents.send('trigger-voice-listening');
         }
       },
       {
-        label: 'Masaüstü mini menü',
+        label: L('Masaüstü mini menü', 'Desktop mini menu'),
         type: 'checkbox',
         checked: !!appSettings.miniBar,
         click: (item) => {
@@ -394,12 +402,12 @@ function trayTemplate() {
         }
       },
       {
-        label: 'Mini menüyü ortaya al',
+        label: L('Mini menüyü ortaya al', 'Re-centre mini menu'),
         enabled: !!appSettings.miniBar,
-        click: () => { delete appSettings.miniPos; saveAppSettings(); placeMini(); }
+        click: () => { delete appSettings.miniPos; saveAppSettings(); placeMini(true); }
       },
       {
-        label: 'Bilgisayar açılınca başlat',
+        label: L('Bilgisayar açılınca başlat', 'Start with Windows'),
         type: 'checkbox',
         checked: !!appSettings.openAtLogin,
         enabled: app.isPackaged,
@@ -412,7 +420,7 @@ function trayTemplate() {
       },
       { type: 'separator' },
       {
-        label: 'Çıkış',
+        label: L('Çıkış', 'Quit'),
         click: () => {
           app.isQuitting = true;
           app.quit();
@@ -424,7 +432,7 @@ function trayTemplate() {
 function createTray() {
   try {
     tray = new Tray(path.join(__dirname, 'icon.ico'));
-    tray.setToolTip('Shaz — “Hey Shaz” deyin');
+    tray.setToolTip(L('Shaz — “Hey Shaz” deyin', 'Shaz — say “Hey Shaz”'));
     refreshTrayMenu();
     tray.on('click', () => {
       bringWindowToFront();
@@ -480,8 +488,9 @@ function createWindow() {
       try {
         const { Notification } = require('electron');
         new Notification({
-          title: 'Shaz arka planda çalışıyor',
-          body: '“Hey Shaz” deyin ya da Alt+Space’e basın. Tamamen kapatmak için tepsi simgesinden Çıkış’ı seçin.',
+          title: L('Shaz arka planda çalışıyor', 'Shaz is still running'),
+          body: L('“Hey Shaz” deyin ya da Alt+Space’e basın. Tamamen kapatmak için tepsi simgesinden Çıkış’ı seçin.',
+            'Say “Hey Shaz” or press Alt+Space. To quit completely, choose Quit from the tray icon.'),
         }).show();
       } catch { /* notifications unavailable */ }
     }
@@ -517,6 +526,12 @@ function createWindow() {
   // Status from the main page, mirrored by the desktop mini menu
   ipcMain.on('shaz-state', (_e, state) => {
     lastShazState = state;
+    const tr = (state?.language || 'tr-TR') === 'tr-TR';
+    if (tr !== uiTr) {
+      uiTr = tr;
+      refreshTrayMenu();
+      if (tray) tray.setToolTip(L('Shaz — “Hey Shaz” deyin', 'Shaz — say “Hey Shaz”'));
+    }
     if (miniWindow && !miniWindow.isDestroyed()) miniWindow.webContents.send('shaz-state', state);
   });
   ipcMain.on('shaz-level', (_e, level) => {
@@ -531,7 +546,7 @@ function createWindow() {
     else if (action === 'center') {
       delete appSettings.miniPos;
       saveAppSettings();
-      placeMini();
+      placeMini(true);
     } else if (action === 'hide') {
       appSettings.miniBar = false;
       saveAppSettings();
@@ -540,20 +555,37 @@ function createWindow() {
       if (mainWindow) mainWindow.webContents.send('app-settings-changed', appSettings);
     }
   });
-  // Dragging the mini menu: the page sends how far the pointer moved since the last event
-  ipcMain.on('mini-move', (_e, d) => {
+  // Dragging the mini menu follows the real cursor position, not pointer deltas: deltas are
+  // in the page's own scale and break when the menu crosses onto a monitor with another
+  // scaling (e.g. a 125% laptop screen and a 100% external monitor).
+  let miniGrab = null;
+  ipcMain.on('mini-move-start', () => {
     if (!miniWindow || miniWindow.isDestroyed()) return;
-    const dx = Math.round(Number(d?.dx) || 0);
-    const dy = Math.round(Number(d?.dy) || 0);
+    const { screen } = require('electron');
+    const c = screen.getCursorScreenPoint();
     const b = miniWindow.getBounds();
-    miniWindow.setBounds({ x: b.x + dx, y: b.y + dy, width: b.width, height: b.height });
+    miniGrab = { ox: c.x - b.x, oy: c.y - b.y };
+  });
+  ipcMain.on('mini-move', () => {
+    if (!miniWindow || miniWindow.isDestroyed()) return;
+    const { screen } = require('electron');
+    const c = screen.getCursorScreenPoint();
+    if (!miniGrab) { const b = miniWindow.getBounds(); miniGrab = { ox: c.x - b.x, oy: c.y - b.y }; }
+    // Keep the grab point inside the capsule even if the size changed
+    const ox = Math.min(miniGrab.ox, miniSize.width - 4);
+    const oy = Math.min(miniGrab.oy, miniSize.height - 4);
+    miniWindow.setBounds({ x: c.x - ox, y: c.y - oy, width: miniSize.width, height: miniSize.height });
   });
   ipcMain.on('mini-move-end', () => {
+    miniGrab = null;
     if (!miniWindow || miniWindow.isDestroyed()) return;
     const b = miniWindow.getBounds();
     appSettings.miniPos = { cx: b.x + b.width / 2, y: b.y };
     saveAppSettings();
     placeMini(); // snaps back inside the screen if dropped partly off it
+    const nb = miniWindow.getBounds();
+    appSettings.miniPos = { cx: nb.x + nb.width / 2, y: nb.y };
+    saveAppSettings();
   });
 
   ipcMain.on('mini-resize', (_e, size) => {
@@ -561,7 +593,11 @@ function createWindow() {
     const h = Math.max(32, Math.min(160, Math.round(Number(size?.height) || 40)));
     if (w === miniSize.width && h === miniSize.height) return;
     miniSize = { width: w, height: h };
-    placeMini();
+    if (miniGrab) {
+      // Mid-drag: just take the new size, the cursor decides the position
+      const b = miniWindow.getBounds();
+      miniWindow.setBounds({ x: b.x, y: b.y, width: w, height: h });
+    } else placeMini();
   });
 
   // File picker for "open a program or file" custom commands
@@ -768,7 +804,7 @@ function createWindow() {
         const { Notification } = require('electron');
         if (Notification.isSupported()) {
           new Notification({
-            title: 'Shaz Hatırlatma',
+            title: L('Shaz Hatırlatma', 'Shaz reminder'),
             body: title
           }).show();
         }
@@ -954,9 +990,9 @@ if (gotSingleInstanceLock) app.whenReady().then(() => {
   if (appSettings.miniBar) createMiniBar();
 
   const { screen } = require('electron');
-  screen.on('display-metrics-changed', placeMini);
-  screen.on('display-added', placeMini);
-  screen.on('display-removed', placeMini);
+  screen.on('display-metrics-changed', () => placeMini());
+  screen.on('display-added', () => placeMini());
+  screen.on('display-removed', () => placeMini());
 
   // Register Global Hotkey (Alt+Space)
   const { globalShortcut } = require('electron');

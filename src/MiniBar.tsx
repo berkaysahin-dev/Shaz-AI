@@ -64,7 +64,7 @@ export function MiniBar() {
     const dx = e.screenX - d.x;
     const dy = e.screenY - d.y;
     if (!d.moved && Math.hypot(dx, dy) < DRAG_THRESHOLD) return;
-    if (!d.moved) { d.moved = true; setDragging(true); }
+    if (!d.moved) { d.moved = true; setDragging(true); ipc()?.send('mini-move-start'); }
     d.x = e.screenX;
     d.y = e.screenY;
     ipc()?.send('mini-move', { dx, dy });

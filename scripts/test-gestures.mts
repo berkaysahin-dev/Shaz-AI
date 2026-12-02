@@ -1,7 +1,8 @@
 // Synthetic hand paths for the gesture classifier and the air pointer.
 // Run: npm test
 import { GestureTracker } from '../src/lib/gestureTracker.ts';
-import { HandPointer, mapToWindow } from '../src/lib/handPointer.ts';
+import { readFileSync } from 'node:fs';
+import { HandPointer, mapToWindow, pinchClosed, POINTER_TUNING } from '../src/lib/handPointer.ts';
 
 type Path = (t: number) => { x: number; y: number; open: boolean } | null;
 let failed = 0;
@@ -86,7 +87,8 @@ const spread = (pts: { x: number; y: number }[]) => {
   // A still hand with realistic camera jitter: the pointer must not wander
   const r = pointer(4000, () => ({ x: noisy(0.5, 0.008), y: noisy(0.45, 0.008), closed: false }));
   const settled = r.shown.slice(20);
-  check('pointer does not drift on a still, noisy hand', spread(settled) < 0.012, `spread ${spread(settled).toFixed(4)}`);
+  // ±0.008 camera-space noise is far rougher than MediaPipe's palm centre; scaled by the mapping box
+  check('pointer does not drift on a still, noisy hand', spread(settled) < 0.012 * (0.6 / (POINTER_TUNING.boxX[1] - POINTER_TUNING.boxX[0])), `spread ${spread(settled).toFixed(4)}`);
 }
 {
   // Single wrong "closed" frames every half second (misread fingers) must never click
@@ -118,6 +120,57 @@ const spread = (pts: { x: number; y: number }[]) => {
 {
   const r = pointer(1000, t => ({ x: 0.2 + Math.min(1, t / 300) * 0.6, y: 0.45, closed: false }));
   check('pointer follows a fast move', r.last.x > 0.95, JSON.stringify(r.last));
+}
+{
+  // Fingers that look pinched in the middle of a fast sweep are not a click
+  const r = pointer(2000, t => ({ x: t < 600 ? 0.5 : 0.3 + ((t - 600) / 300) * 0.4, y: 0.45, closed: t > 750 && t < 1000 }));
+  check('pinch during a fast sweep does not click', r.clicks.length === 0, JSON.stringify(r.clicks));
+}
+{
+  // A hand misread as pinched for a long time must not leave the pointer frozen
+  const r = pointer(3000, t => ({ x: t < 1000 ? 0.4 : 0.4 + Math.min(1, (t - 1000) / 1500) * 0.3, y: 0.45, closed: t > 700 }));
+  check('pointer keeps following during a long false pinch', r.last.x > mapToWindow(0.65, 0.45).x - 0.03, JSON.stringify(r.last));
+}
+// Pinch ratios as the camera reports them (see PINCH in handPointer.ts)
+type RPath = (t: number) => { x: number; y: number; ratio: number } | null;
+function ratioPointer(durationMs: number, path: RPath) {
+  let closed = false;
+  return pointer(durationMs, t => {
+    const p = path(t);
+    if (!p) { closed = false; return null; }
+    closed = pinchClosed(p.ratio, closed);
+    return { x: p.x, y: p.y, closed, ratio: p.ratio } as any;
+  });
+}
+{
+  // Open hand, then a quick deliberate pinch
+  const r = ratioPointer(2000, t => ({ x: 0.5, y: 0.45, ratio: t < 1000 ? 0.85 : t < 1150 ? 0.85 - ((t - 1000) / 150) * 0.7 : 0.15 }));
+  check('quick pinch from an open hand clicks', r.clicks.length === 1, JSON.stringify(r.clicks));
+}
+{
+  // Relaxed hand hovering around 0.35 that dips under the threshold (seen on a real webcam)
+  const r = ratioPointer(4000, t => ({ x: 0.5, y: 0.45, ratio: 0.36 + 0.06 * Math.sin(t / 180) - (t > 2500 ? 0.14 : 0) }));
+  check('relaxed hand sinking into a pinch does not click', r.clicks.length === 0, JSON.stringify(r.clicks));
+}
+{
+  // Hand open, vanishes for half a second, comes back already pinched (seen on a real webcam)
+  const r = ratioPointer(2500, t => (t > 800 && t < 1350 ? null : { x: 0.5, y: 0.45, ratio: t < 800 ? 0.8 : 0.2 }));
+  check('hand returning already pinched after a gap does not click', r.clicks.length === 0, JSON.stringify(r.clicks));
+}
+{
+  // Replay of 100 s of real webcam frames with a hand in view and no click intended
+  const frames: number[][] = JSON.parse(readFileSync(new URL('./fixtures-idle-hand.json', import.meta.url), 'utf8'));
+  const p = new HandPointer();
+  let closed = false, lastSeen = -Infinity, clicks = 0;
+  for (const f of frames) {
+    const [t, ratio, inFrame] = f;
+    if (f.length < 2) { closed = false; if (t - lastSeen > 700) p.reset(); continue; }
+    lastSeen = t;
+    closed = !!inFrame && pinchClosed(ratio, closed);
+    const st = p.update({ t, x: 0.5, y: 0.45, closed, ratio });
+    if (st.active && st.click) clicks++;
+  }
+  check(`real idle-hand recording (${frames.length} frames) never clicks`, clicks === 0, `${clicks} clicks`);
 }
 {
   const corner = mapToWindow(0.85, 0.75);

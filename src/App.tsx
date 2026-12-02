@@ -8,9 +8,9 @@ import { RoutinesEditor, DEFAULT_ROUTINES } from './components/RoutinesEditor';
 import type { Routine } from './hooks/useShaz';
 import { useShaz, playShazSound, GEMINI_VOICES, EDGE_VOICES, type ShazLanguage, type VoiceEngine, type UiToolHandler } from './hooks/useShaz';
 import { VideoPanel } from './components/VideoPanel';
-import { NewsPanel, NewsTicker, storiesFor } from './components/NewsPanel';
+import { NewsPanel, storiesFor } from './components/NewsPanel';
 import { searchYouTube, type PlayerCommand, type YouTubeVideo } from './lib/youtube';
-import { loadNewsBrief, fetchHeadlines, cachedBrief, categoryLabel, type NewsBrief, type NewsCategory, type NewsStory } from './lib/news';
+import { loadNewsBrief, cachedBrief, categoryLabel, type NewsBrief, type NewsCategory, type NewsStory } from './lib/news';
 import { useCameraStream } from './hooks/useCameraStream';
 import { useHandGestures, useHandState, type Gesture, type HandStore } from './hooks/useHandGestures';
 
@@ -139,7 +139,6 @@ export function App() {
   const [newsError, setNewsError] = useState('');
   const [newsCategory, setNewsCategory] = useState<NewsCategory | 'all'>('all');
   const [newsSelected, setNewsSelected] = useState(0);
-  const [tickerBrief, setTickerBrief] = useState<NewsBrief | null>(null);
 
   // Camera views: mirror background and hand-gesture control (both remembered)
   const [mirrorMode, setMirrorModeState] = useState(() => localStorage.getItem('shaz_mirror') === 'true');
@@ -147,7 +146,7 @@ export function App() {
   const setMirrorMode = useCallback((v: boolean) => { setMirrorModeState(v); localStorage.setItem('shaz_mirror', String(v)); }, []);
   const setGesturesOn = useCallback((v: boolean) => { setGesturesOnState(v); localStorage.setItem('shaz_gestures', String(v)); }, []);
   const [gestureToast, setGestureToast] = useState<{ label: string; n: number } | null>(null);
-  const camera = useCameraStream(mirrorMode || gesturesOn);
+  const camera = useCameraStream(mirrorMode || gesturesOn || showCamera, language === 'tr-TR');
   const mirrorVideoRef = useRef<HTMLVideoElement | null>(null);
   useEffect(() => {
     if (mirrorVideoRef.current) mirrorVideoRef.current.srcObject = camera.stream;
@@ -355,7 +354,6 @@ export function App() {
   // Dismiss settings without saving: restore what is persisted
   const handleCloseSettings = () => {
     setApiKey(localStorage.getItem('shaz_api_key') || '');
-    setLanguage((localStorage.getItem('shaz_language') as ShazLanguage | null) || 'tr-TR');
     setShowSettings(false);
   };
 
@@ -383,25 +381,11 @@ export function App() {
     }
   };
 
-  const handleToggleCamera = async () => {
-    if (!showCamera) {
-      setShowCamera(true);
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({ video: true });
-        if (videoRef.current) {
-          videoRef.current.srcObject = stream;
-        }
-      } catch (e) {
-        console.error('Camera access error:', e);
-      }
-    } else {
-      if (videoRef.current && videoRef.current.srcObject) {
-        const stream = videoRef.current.srcObject as MediaStream;
-        stream.getTracks().forEach(t => t.stop());
-      }
-      setShowCamera(false);
-    }
-  };
+  const handleToggleCamera = () => setShowCamera(v => !v);
+
+  useEffect(() => {
+    if (videoRef.current && videoRef.current.srcObject !== camera.stream) videoRef.current.srcObject = camera.stream;
+  }, [camera.stream, showCamera]);
 
   const handleCaptureAndAnalyze = () => {
     if (videoRef.current && canvasRef.current) {
@@ -414,7 +398,7 @@ export function App() {
         ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
         const dataUrl = canvas.toDataURL('image/jpeg', 0.8);
         const base64 = dataUrl.split(',')[1];
-        sendImageToGemini(base64, "Kameradaki bu görüntüyü detaylıca analiz et ve açıkla.");
+        sendImageToGemini(base64, t('Kameradaki bu görüntüyü detaylıca analiz et ve açıkla.', 'Analyse this camera image in detail and explain what you see.'));
         handleToggleCamera();
       }
     }
@@ -559,7 +543,6 @@ export function App() {
       const brief = await loadNewsBrief(apiKey, { force, signal: controller.signal });
       if (controller.signal.aborted) return null;
       setNewsBrief(brief);
-      setTickerBrief(brief);
       return brief;
     } catch (e: any) {
       if (!controller.signal.aborted) setNewsError(e?.message || String(e));
@@ -587,15 +570,6 @@ export function App() {
     say(parts.filter(Boolean).join(' '));
   }, [isTr, say]);
 
-  // Mirror mode shows a headline crawl: plain headlines are enough, no Gemini call
-  useEffect(() => {
-    if (!mirrorMode || tickerBrief) return;
-    let alive = true;
-    fetchHeadlines()
-      .then(({ items, failed }) => { if (alive) setTickerBrief({ stories: [], spoken: '', items, failed, fetchedAt: Date.now(), ai: false }); })
-      .catch(() => {});
-    return () => { alive = false; };
-  }, [mirrorMode, tickerBrief]);
 
   /* ---------------- tools the model can call ---------------- */
 
@@ -719,7 +693,7 @@ export function App() {
     target.dispatchEvent(new MouseEvent('mouseup', opts));
     target.dispatchEvent(new MouseEvent('click', opts));
   };
-  const gestures = useHandGestures({ enabled: gesturesOn, stream: camera.stream, onGesture: handleGesture, onClick: handleHandClick });
+  const gestures = useHandGestures({ enabled: gesturesOn, stream: camera.stream, tr: isTr, onGesture: handleGesture, onClick: handleHandClick });
 
   const isActive = status === 'listening' || status === 'speaking' || status === 'processing';
 
@@ -780,11 +754,11 @@ export function App() {
   };
 
   const apps = [
-    { id: 'chrome', name: 'Google Chrome', icon: <AppIcon.chrome />, cmd: 'Tarayıcıyı aç' },
-    { id: 'spotify', name: 'Spotify', icon: <AppIcon.spotify />, cmd: "Spotify'ı aç" },
-    { id: 'vscode', name: 'VS Code', icon: <AppIcon.vscode />, cmd: 'VS Code aç' },
-    { id: 'notepad', name: t('Not Defteri', 'Notepad'), icon: <AppIcon.notes />, cmd: 'Not defterini aç' },
-    { id: 'calc', name: t('Hesap Makinesi', 'Calculator'), icon: <AppIcon.calculator />, cmd: 'Hesap makinesi aç' },
+    { id: 'chrome', name: 'Google Chrome', icon: <AppIcon.chrome />, cmd: t('Tarayıcıyı aç', 'Open the browser') },
+    { id: 'spotify', name: 'Spotify', icon: <AppIcon.spotify />, cmd: t("Spotify'ı aç", 'Open Spotify') },
+    { id: 'vscode', name: 'VS Code', icon: <AppIcon.vscode />, cmd: t('VS Code aç', 'Open VS Code') },
+    { id: 'notepad', name: t('Not Defteri', 'Notepad'), icon: <AppIcon.notes />, cmd: t('Not defterini aç', 'Open Notepad') },
+    { id: 'calc', name: t('Hesap Makinesi', 'Calculator'), icon: <AppIcon.calculator />, cmd: t('Hesap makinesi aç', 'Open Calculator') },
   ];
 
   const suggestions = [
@@ -1132,7 +1106,6 @@ export function App() {
           </div>
 
           {mirrorMode && <MirrorClock tr={isTr} />}
-          {mirrorMode && !showNews && <NewsTicker brief={tickerBrief} tr={isTr} />}
 
           <AnimatePresence>
             {showNews && (
@@ -1172,6 +1145,7 @@ export function App() {
           {gesturesOn && (
             <GestureHud
               ready={gestures.ready}
+              onRetry={camera.error ? camera.retry : undefined}
               error={gestures.error || camera.error}
               store={gestures.store}
               toast={gestureToast}
@@ -1344,7 +1318,13 @@ export function App() {
           </div>
         </div>
         <div className="camera-frame">
-          <video ref={videoRef} autoPlay playsInline />
+          <video ref={(el) => { videoRef.current = el; if (el && el.srcObject !== camera.stream) el.srcObject = camera.stream; }} autoPlay playsInline muted />
+          {!camera.stream && (
+            <div className="camera-status">
+              <span>{camera.error || t('Kamera açılıyor…', 'Opening the camera…')}</span>
+              {camera.error && <button className="btn btn-secondary btn-sm" onClick={camera.retry}>{t('Tekrar dene', 'Try again')}</button>}
+            </div>
+          )}
         </div>
         <canvas ref={canvasRef} style={{ display: 'none' }} />
         <div className="sheet-footer">
@@ -1445,7 +1425,7 @@ export function App() {
             <Segmented
               id="lang"
               value={language}
-              onChange={(v) => setLanguage(v as ShazLanguage)}
+              onChange={(v) => { setLanguage(v as ShazLanguage); localStorage.setItem('shaz_language', v); }}
               options={[{ value: 'tr-TR', label: 'Türkçe' }, { value: 'en-US', label: 'English' }]}
             />
           </div>
@@ -1601,9 +1581,35 @@ function MirrorClock({ tr }: { tr: boolean }) {
 /** Elements the air pointer can press */
 const HAND_TARGETS = 'button, a[href], [role="button"], [role="tab"], [role="switch"], [role="radio"], input, select, textarea, label, iframe';
 
+/** Within this many pixels the pointer snaps onto the nearest control, so small buttons are easy to hit */
+const HAND_SNAP_PX = 26;
+
+function targetAtPx(px: number, py: number): HTMLElement | null {
+  const el = document.elementFromPoint(px, py) as HTMLElement | null;
+  const t = (el?.closest(HAND_TARGETS) as HTMLElement | null) ?? null;
+  return t && !(t as HTMLButtonElement).disabled ? t : null;
+}
+
+/** The control under the pointer, or the nearest one within the snap radius. */
 function handTargetAt(x: number, y: number): HTMLElement | null {
-  const el = document.elementFromPoint(x * window.innerWidth, y * window.innerHeight) as HTMLElement | null;
-  return (el?.closest(HAND_TARGETS) as HTMLElement | null) ?? null;
+  const px = x * window.innerWidth;
+  const py = y * window.innerHeight;
+  const direct = targetAtPx(px, py);
+  if (direct) return direct;
+  let best: HTMLElement | null = null;
+  let bestD = Infinity;
+  for (const r of [HAND_SNAP_PX / 2, HAND_SNAP_PX]) {
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2;
+      const t = targetAtPx(px + Math.cos(a) * r, py + Math.sin(a) * r);
+      if (!t) continue;
+      const b = t.getBoundingClientRect();
+      const d = Math.hypot(Math.max(b.left - px, 0, px - b.right), Math.max(b.top - py, 0, py - b.bottom));
+      if (d < bestD) { bestD = d; best = t; }
+    }
+    if (best) return best;
+  }
+  return null;
 }
 
 /**
@@ -1629,9 +1635,16 @@ function HandCursor({ store, clickFx }: { store: HandStore; clickFx: { x: number
       {hand.visible && (
         <span
           className={`hand-cursor ${hand.pressed ? 'pressed' : ''} ${hovered.current ? 'over' : ''}`}
-          style={{ transform: `translate(${hand.x * window.innerWidth}px, ${hand.y * window.innerHeight}px)` }}
+          style={{
+            transform: `translate(${hand.x * window.innerWidth}px, ${hand.y * window.innerHeight}px)`,
+            // The ring closes in as thumb and index approach, so the user sees the click coming
+            ['--pinch' as string]: hand.pinch.toFixed(3),
+          }}
           aria-hidden="true"
-        />
+        >
+          <span className="hand-cursor-ring" />
+          <span className="hand-cursor-dot" />
+        </span>
       )}
       <AnimatePresence>
         {clickFx && (
@@ -1652,9 +1665,10 @@ function HandCursor({ store, clickFx }: { store: HandStore; clickFx: { x: number
 }
 
 /** Hand-tracking status chip and the toast that names the last gesture. */
-function GestureHud({ ready, error, store, toast, tr }: {
+function GestureHud({ ready, error, store, toast, tr, onRetry }: {
   ready: boolean;
   error: string;
+  onRetry?: () => void;
   store: HandStore;
   toast: { label: string; n: number } | null;
   tr: boolean;
@@ -1666,9 +1680,9 @@ function GestureHud({ ready, error, store, toast, tr }: {
       ? (tr ? 'El takibi hazırlanıyor…' : 'Starting hand tracking…')
       : hand.visible
         ? (hand.pressed
-          ? (tr ? 'Tıklandı' : 'Click')
-          : (tr ? 'İmleç elinizde · parmakları kapatınca tıklar' : 'Pointer active · close your fingers to click'))
-        : (tr ? 'Elinizi kameraya gösterin' : 'Show your hand to the camera');
+          ? (tr ? 'Tıklandı' : 'Clicked')
+          : (tr ? 'Başparmak ve işaret parmağını birleştirince tıklar' : 'Pinch thumb and index finger to click'))
+        : (tr ? 'Avucunuzu kameraya gösterin' : 'Show your palm to the camera');
   return (
     <div className="gesture-hud" role="status" aria-live="polite">
       <AnimatePresence mode="popLayout">
@@ -1688,6 +1702,9 @@ function GestureHud({ ready, error, store, toast, tr }: {
       <div className={`gesture-chip ${error ? 'error' : hand.visible ? 'live' : ''} ${hand.pressed ? 'pressed' : ''}`}>
         <span className="gesture-ring"><Icon.hand size={13} /></span>
         <span className="gesture-text">{text}</span>
+        {error && onRetry && (
+          <button className="gesture-retry" onClick={onRetry}>{tr ? 'Tekrar dene' : 'Try again'}</button>
+        )}
       </div>
     </div>
   );
