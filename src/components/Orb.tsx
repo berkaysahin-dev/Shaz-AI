@@ -3,9 +3,17 @@ import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import type { ShazStatus } from '../hooks/useShaz';
 
+export interface OrbMotion {
+  rotX: number;
+  rotY: number;
+  scale: number;
+  dragging: boolean;
+}
+
 interface OrbProps {
   status: ShazStatus;
   audioLevel: number;
+  motionRef?: React.MutableRefObject<OrbMotion>;
 }
 
 // High-Luminance Futuristic Status Color Palette (Zero Dark/Black Surfaces)
@@ -330,7 +338,8 @@ function QuantumParticleSwarm({ status, audioLevel }: { status: ShazStatus; audi
 }
 
 // 4. Holographic Geodesic Arc Reactor & Neural Core (Replaces the dark water-like sphere)
-export function Orb({ status, audioLevel }: OrbProps) {
+export function Orb({ status, audioLevel, motionRef }: OrbProps) {
+  const rootRef = useRef<THREE.Group>(null);
   const holoMeshRef = useRef<THREE.Mesh>(null);
   const shaderMatRef = useRef<THREE.ShaderMaterial>(null);
   const innerLatticeRef = useRef<THREE.Mesh>(null);
@@ -426,10 +435,22 @@ export function Orb({ status, audioLevel }: OrbProps) {
       const auraScale = 1.18 + (status === 'listening' || status === 'speaking' ? audioLevel * 0.35 : Math.sin(t * 2) * 0.04);
       auraRef.current.scale.lerp(new THREE.Vector3(auraScale, auraScale, auraScale), 0.1);
     }
+
+    if (rootRef.current && motionRef) {
+      const m = motionRef.current;
+      if (!m.dragging) {
+        m.rotX *= 0.96;
+        m.rotY *= 0.96;
+      }
+      rootRef.current.rotation.x = THREE.MathUtils.lerp(rootRef.current.rotation.x, m.rotX, 0.14);
+      rootRef.current.rotation.y = THREE.MathUtils.lerp(rootRef.current.rotation.y, m.rotY, 0.14);
+      const s = THREE.MathUtils.lerp(rootRef.current.scale.x, m.scale, 0.14);
+      rootRef.current.scale.setScalar(s);
+    }
   });
 
   return (
-    <group>
+    <group ref={rootRef}>
       {/* 1. Outer Gyroscope FUI Rings */}
       <GyroscopeRings status={status} audioLevel={audioLevel} />
 

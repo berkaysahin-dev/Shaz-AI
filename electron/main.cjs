@@ -192,7 +192,7 @@ function saveAppSettings() {
   try { fs.writeFileSync(settingsFile(), JSON.stringify(appSettings, null, 2)); } catch (e) { console.warn('[Settings]', e.message); }
 }
 
-// Start with Windows (hidden in the tray) so "Hey Shaz" works right after boot
+// Start with Windows (hidden in the tray) so "Wake Up Shaz" works right after boot
 function applyLoginItem() {
   if (!app.isPackaged) return; // dev runs would register electron.exe itself
   // A portable build runs from a temp copy; register the exe the user actually has
@@ -432,7 +432,7 @@ function trayTemplate() {
 function createTray() {
   try {
     tray = new Tray(path.join(__dirname, 'icon.ico'));
-    tray.setToolTip(L('Shaz — “Hey Shaz” deyin', 'Shaz — say “Hey Shaz”'));
+    tray.setToolTip(L('Shaz — “Wake Up Shaz” deyin', 'Shaz — say “Wake Up Shaz”'));
     refreshTrayMenu();
     tray.on('click', () => {
       bringWindowToFront();
@@ -463,7 +463,7 @@ function createWindow() {
       contextIsolation: false,
       webSecurity: false,
       backgroundThrottling: false,
-      // The window is often hidden (tray, "Hey Shaz", mini menu): audio must start
+      // The window is often hidden (tray, "Wake Up Shaz", mini menu): audio must start
       // without a click inside it, or the mic and voice stay silently suspended
       autoplayPolicy: 'no-user-gesture-required',
     },
@@ -472,7 +472,7 @@ function createWindow() {
     show: false,
   });
 
-  // Started with Windows: stay in the tray and keep listening for "Hey Shaz"
+  // Started with Windows: stay in the tray and keep listening for "Wake Up Shaz"
   mainWindow.once('ready-to-show', () => {
     if (!startHidden) bringWindowToFront();
   });
@@ -489,8 +489,8 @@ function createWindow() {
         const { Notification } = require('electron');
         new Notification({
           title: L('Shaz arka planda çalışıyor', 'Shaz is still running'),
-          body: L('“Hey Shaz” deyin ya da Alt+Space’e basın. Tamamen kapatmak için tepsi simgesinden Çıkış’ı seçin.',
-            'Say “Hey Shaz” or press Alt+Space. To quit completely, choose Quit from the tray icon.'),
+          body: L('“Wake Up Shaz” deyin ya da Alt+Space’e basın. Tamamen kapatmak için tepsi simgesinden Çıkış’ı seçin.',
+            'Say “Wake Up Shaz” or press Alt+Space. To quit completely, choose Quit from the tray icon.'),
         }).show();
       } catch { /* notifications unavailable */ }
     }
@@ -503,6 +503,9 @@ function createWindow() {
     callback(['media', 'audioCapture', 'videoCapture', 'notifications', 'clipboard-sanitized-write', 'fullscreen'].includes(permission));
   });
   ses.setPermissionCheckHandler((_wc, permission) => ['media', 'audioCapture', 'videoCapture', 'notifications', 'fullscreen'].includes(permission));
+  if (typeof ses.setDevicePermissionHandler === 'function') {
+    ses.setDevicePermissionHandler(() => true);
+  }
   if (!mediaHandlersRegistered) {
     mediaHandlersRegistered = true;
     registerMediaHandlers(ipcMain, ses);
@@ -530,7 +533,7 @@ function createWindow() {
     if (tr !== uiTr) {
       uiTr = tr;
       refreshTrayMenu();
-      if (tray) tray.setToolTip(L('Shaz — “Hey Shaz” deyin', 'Shaz — say “Hey Shaz”'));
+      if (tray) tray.setToolTip(L('Shaz — “Wake Up Shaz” deyin', 'Shaz — say “Wake Up Shaz”'));
     }
     if (miniWindow && !miniWindow.isDestroyed()) miniWindow.webContents.send('shaz-state', state);
   });
@@ -614,6 +617,50 @@ function createWindow() {
     return res.canceled ? null : res.filePaths[0] || null;
   });
 
+  // Recent user files for the hand-controlled Quick Files panel (safe read-only listing)
+  ipcMain.handle('list-quick-files', () => {
+    const userHome = app.getPath('home');
+    const dirs = [
+      { key: 'desktop', dir: path.join(userHome, 'Desktop') },
+      { key: 'downloads', dir: path.join(userHome, 'Downloads') },
+      { key: 'documents', dir: path.join(userHome, 'Documents') },
+    ];
+    const blocked = /\.(exe|msi|bat|cmd|com|scr|ps1|vbs|vbe|js|jse|wsf|wsh|hta|pif|cpl|jar|reg|lnk|ini|tmp)$/i;
+    const out = [];
+    for (const d of dirs) {
+      try {
+        if (!fs.existsSync(d.dir)) continue;
+        for (const name of fs.readdirSync(d.dir)) {
+          if (name.startsWith('.') || blocked.test(name)) continue;
+          const full = path.join(d.dir, name);
+          try {
+            const st = fs.statSync(full);
+            if (!st.isFile()) continue;
+            out.push({
+              name,
+              folder: d.key,
+              ext: path.extname(name).replace('.', '').toUpperCase() || 'FILE',
+              path: full,
+              size: st.size,
+              mtimeMs: st.mtimeMs,
+            });
+          } catch { /* skip unreadable entry */ }
+        }
+      } catch { /* skip unreadable folder */ }
+    }
+    out.sort((a, b) => b.mtimeMs - a.mtimeMs);
+    return out.slice(0, 14);
+  });
+
+  ipcMain.handle('open-quick-file', async (_e, filePath) => {
+    const { shell } = require('electron');
+    const p = String(filePath || '');
+    const blocked = /\.(exe|msi|bat|cmd|com|scr|ps1|vbs|vbe|js|jse|wsf|wsh|hta|pif|cpl|jar|reg)$/i;
+    if (!p || blocked.test(p) || !fs.existsSync(p)) return { ok: false };
+    const err = await shell.openPath(p);
+    return { ok: !err, error: err || '' };
+  });
+
   ipcMain.handle('get-app-settings', () => ({
     openAtLogin: !!appSettings.openAtLogin,
     miniBar: !!appSettings.miniBar,
@@ -694,7 +741,7 @@ function createWindow() {
       }
       if (!isInstalled(match)) {
         if (match.browser) {
-          // e.g. the "Hey Shaz -> open Brave" command on a PC without Brave
+          // e.g. the "Wake Up Shaz -> open Brave" command on a PC without Brave
           await require('electron').shell.openExternal('https://www.google.com');
           return `${match.label} yüklü değil; varsayılan tarayıcı açıldı.`;
         }

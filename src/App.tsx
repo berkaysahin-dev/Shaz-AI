@@ -2,8 +2,9 @@ import { useState, useEffect, useRef, useCallback, type ReactNode, type CSSPrope
 import { motion, AnimatePresence, MotionConfig, useSpring, useTransform } from 'framer-motion';
 import { QRCodeSVG } from 'qrcode.react';
 import { Canvas } from '@react-three/fiber';
-import { Orb } from './components/Orb';
+import { Orb, type OrbMotion } from './components/Orb';
 import { OrbGalaxy } from './components/OrbGalaxy';
+import { SpatialWheel, SpatialFilesPanel, GestureDock, type WheelMenu, type QuickFileItem } from './components/SpatialHub';
 import { RoutinesEditor, DEFAULT_ROUTINES } from './components/RoutinesEditor';
 import type { Routine } from './hooks/useShaz';
 import { useShaz, playShazSound, GEMINI_VOICES, EDGE_VOICES, type ShazLanguage, type VoiceEngine, type UiToolHandler } from './hooks/useShaz';
@@ -84,7 +85,7 @@ export function App() {
   const [showCamera, setShowCamera] = useState(false);
   const [showNotes, setShowNotes] = useState(false);
   const [showRoutines, setShowRoutines] = useState(false);
-  // Custom commands ("Hey Shaz" → greet and open Brave, …), kept on this device
+  // Custom commands ("Wake Up Shaz" → greet and open Brave, …), kept on this device
   const [routines, setRoutines] = useState<Routine[]>(() => {
     try {
       const saved = localStorage.getItem('shaz_routines');
@@ -125,9 +126,10 @@ export function App() {
   // In-app YouTube player
   const [video, setVideo] = useState<{ videos: YouTubeVideo[]; index: number } | null>(null);
   const [videoCmd, setVideoCmd] = useState<{ cmd: PlayerCommand; n: number } | null>(null);
+  const [videoHandOffset, setVideoHandOffset] = useState<{ x: number; y: number; scale: number }>({ x: 0, y: 0, scale: 1 });
   const sendVideo = useCallback((cmd: PlayerCommand) => setVideoCmd(c => ({ cmd, n: (c?.n || 0) + 1 })), []);
   const setVideoIndex = useCallback((i: number) => setVideo(v => (v ? { ...v, index: Math.max(0, Math.min(v.videos.length - 1, i)) } : v)), []);
-  const closeVideo = useCallback(() => setVideo(null), []);
+  const closeVideo = useCallback(() => { setVideo(null); setVideoHandOffset({ x: 0, y: 0, scale: 1 }); }, []);
   const videoPlayingRef = useRef(false);
   const onVideoPlaying = useCallback((p: boolean) => { videoPlayingRef.current = p; }, []);
   const shazOptions = useRef({ skipFollowup: () => videoPlayingRef.current }).current;
@@ -146,6 +148,13 @@ export function App() {
   const setMirrorMode = useCallback((v: boolean) => { setMirrorModeState(v); localStorage.setItem('shaz_mirror', String(v)); }, []);
   const setGesturesOn = useCallback((v: boolean) => { setGesturesOnState(v); localStorage.setItem('shaz_gestures', String(v)); }, []);
   const [gestureToast, setGestureToast] = useState<{ label: string; n: number } | null>(null);
+  const [wheelOpen, setWheelOpen] = useState(false);
+  const [wheelMenu, setWheelMenu] = useState<WheelMenu>('root');
+  const [filesOpen, setFilesOpen] = useState(false);
+  const [quickFiles, setQuickFiles] = useState<QuickFileItem[]>([]);
+  const [filesLoading, setFilesLoading] = useState(false);
+  const [filesHandOffset, setFilesHandOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const orbMotionRef = useRef<OrbMotion>({ rotX: 0, rotY: 0, scale: 1, dragging: false });
   const camera = useCameraStream(mirrorMode || gesturesOn || showCamera, language === 'tr-TR');
   const mirrorVideoRef = useRef<HTMLVideoElement | null>(null);
   useEffect(() => {
@@ -635,7 +644,8 @@ export function App() {
     pause: ['Oynat / Duraklat', 'Play / Pause'], nextVideo: ['Sonraki video', 'Next video'], prevVideo: ['Önceki video', 'Previous video'],
     closeVideo: ['Video kapatıldı', 'Video closed'], nextStory: ['Sonraki haber', 'Next story'], prevStory: ['Önceki haber', 'Previous story'],
     read: ['Okunuyor', 'Reading'], closeNews: ['Haberler kapatıldı', 'News closed'], listen: ['Dinliyorum', 'Listening'], stop: ['Durduruldu', 'Stopped'],
-    news: ['Günün haberleri', 'Top stories'],
+    news: ['Günün haberleri', 'Top stories'], wheelOpen: ['Hızlı Menü', 'Quick Ring'], wheelClose: ['Menü kapatıldı', 'Ring closed'],
+    filesOpen: ['Son Dosyalar', 'Recent Files'], filesClose: ['Dosyalar kapatıldı', 'Files closed'],
   };
   const showGesture = (key: string) => {
     const [tr, en] = gestureLabel[key] || [key, key];
@@ -647,19 +657,139 @@ export function App() {
     return () => clearTimeout(id);
   }, [gestureToast]);
 
+  const loadQuickFiles = useCallback(async () => {
+    const r = (window as any).require?.('electron')?.ipcRenderer;
+    if (!r) return;
+    setFilesLoading(true);
+    try {
+      const list = await r.invoke('list-quick-files');
+      if (Array.isArray(list)) setQuickFiles(list);
+    } catch { /* ignore */ } finally {
+      setFilesLoading(false);
+    }
+  }, []);
+
+  const toggleFilesPanel = useCallback(() => {
+    setFilesOpen((prev) => {
+      const next = !prev;
+      if (next) void loadQuickFiles();
+      return next;
+    });
+  }, [loadQuickFiles]);
+
+  const handleOpenQuickFile = useCallback(async (file: QuickFileItem) => {
+    const r = (window as any).require?.('electron')?.ipcRenderer;
+    if (!r) return;
+    playShazSound('success');
+    const res = await r.invoke('open-quick-file', file.path).catch(() => ({ ok: false }));
+    setGestureToast(g => ({ label: res?.ok ? file.name : (isTr ? 'Dosya açılamadı' : 'Could not open file'), n: (g?.n || 0) + 1 }));
+    if (res?.ok) setFilesOpen(false);
+  }, [isTr]);
+
+  const handleWheelAction = useCallback((id: string) => {
+    playShazSound('success');
+    if (id === 'listen') {
+      setWheelOpen(false);
+      if (statusRef.current === 'listening') stopListening();
+      else if (statusRef.current === 'speaking' || statusRef.current === 'processing') stopVoiceChat();
+      else startListening();
+      return;
+    }
+    if (id === 'files') {
+      setWheelOpen(false);
+      setFilesOpen(true);
+      void loadQuickFiles();
+      showGesture('filesOpen');
+      return;
+    }
+    if (id === 'screen') {
+      setWheelOpen(false);
+      void handleAnalyzeScreen();
+      return;
+    }
+    if (id === 'news') {
+      setWheelOpen(false);
+      void openNews('all');
+      showGesture('news');
+      return;
+    }
+    if (id === 'mirror') {
+      setMirrorMode(!mirrorMode);
+      setWheelOpen(false);
+      return;
+    }
+    if (id.startsWith('app:')) {
+      const appId = id.slice(4);
+      setWheelOpen(false);
+      void (window as any).require?.('electron')?.ipcRenderer?.invoke('execute-tool', { name: 'open_app', args: { appName: appId } });
+      setGestureToast(g => ({ label: appId.toUpperCase(), n: (g?.n || 0) + 1 }));
+      return;
+    }
+    if (id.startsWith('media:')) {
+      const act = id.slice(6);
+      void handleMediaControl(act);
+      if (act === 'playpause' && video) sendVideo('toggle');
+      return;
+    }
+    if (id === 'yt:lofi') {
+      setWheelOpen(false);
+      void uiTools('play_youtube', { query: 'lofi hip hop radio' });
+      return;
+    }
+    if (id === 'yt:close') {
+      closeVideo();
+      setWheelOpen(false);
+      showGesture('closeVideo');
+      return;
+    }
+    if (id.startsWith('tool:')) {
+      const tool = id.slice(5);
+      setWheelOpen(false);
+      if (tool === 'camera') setShowCamera(true);
+      else if (tool === 'notes') void handleLoadNotes();
+      else if (tool === 'chat') setShowChat(v => !v);
+      else if (tool === 'routines') setShowRoutines(true);
+      else if (tool === 'settings') setShowSettings(true);
+      else if (tool === 'lock') {
+        void (window as any).require?.('electron')?.ipcRenderer?.invoke('execute-tool', { name: 'lock_screen', args: {} });
+      }
+    }
+  }, [closeVideo, handleAnalyzeScreen, handleLoadNotes, handleMediaControl, loadQuickFiles, mirrorMode, openNews, sendVideo, setMirrorMode, startListening, stopListening, stopVoiceChat, uiTools, video]);
+
   const handleGesture = (g: Gesture) => {
     playShazSound('success');
+    if (g === 'peace') {
+      setWheelOpen((prev) => {
+        const next = !prev;
+        if (next) setWheelMenu('root');
+        showGesture(next ? 'wheelOpen' : 'wheelClose');
+        return next;
+      });
+      return;
+    }
+    if (g === 'wave') {
+      if (wheelOpen) { setWheelOpen(false); showGesture('wheelClose'); return; }
+      if (filesOpen) { setFilesOpen(false); showGesture('filesClose'); return; }
+      if (video) { closeVideo(); showGesture('closeVideo'); return; }
+      if (showNews) { closeNews(); showGesture('closeNews'); return; }
+      if (status === 'speaking' || status === 'processing' || status === 'listening') { stopVoiceChat(); showGesture('stop'); }
+      return;
+    }
     const forward = g === 'swipe-left'; // like paging on a phone: swipe left for the next one
+    if (wheelOpen) {
+      const order: WheelMenu[] = ['root', 'apps', 'media', 'tools'];
+      const cur = order.indexOf(wheelMenu);
+      setWheelMenu(order[(cur + (forward ? 1 : -1) + order.length) % order.length]);
+      return;
+    }
     if (video) {
       if (g === 'palm') { sendVideo('toggle'); showGesture('pause'); return; }
-      if (g === 'wave') { closeVideo(); showGesture('closeVideo'); return; }
       const i = video.index + (forward ? 1 : -1);
       if (i >= 0 && i < video.videos.length) { setVideoIndex(i); showGesture(forward ? 'nextVideo' : 'prevVideo'); }
       return;
     }
     if (showNews) {
       const list = storiesFor(newsBrief, newsCategory);
-      if (g === 'wave') { closeNews(); showGesture('closeNews'); return; }
       if (g === 'palm') { const s = list[newsSelected]; if (s) { readStory(s); showGesture('read'); } return; }
       if (list.length) {
         setNewsSelected(i => (i + (forward ? 1 : -1) + list.length) % list.length);
@@ -672,9 +802,68 @@ export function App() {
       else { startListening(); showGesture('listen'); }
       return;
     }
-    if (g === 'wave' && (status === 'speaking' || status === 'processing' || status === 'listening')) { stopVoiceChat(); showGesture('stop'); return; }
     if (g === 'swipe-left' || g === 'swipe-right') { void openNews('all'); showGesture('news'); }
   };
+
+  // Direct manipulation via pinch-drag (move floating panels, spin the 3D orb, or scroll lists)
+  const handDragRef = useRef<{ mode: 'orb' | 'video' | 'files' | 'scroll' | null; el: HTMLElement | null }>({ mode: null, el: null });
+  const handleHandDragStart = (x: number, y: number) => {
+    const px = x * window.innerWidth;
+    const py = y * window.innerHeight;
+    const el = document.elementFromPoint(px, py) as HTMLElement | null;
+    if (!el) return;
+    const dragHost = el.closest('[data-hand-drag]') as HTMLElement | null;
+    if (dragHost?.dataset.handDrag === 'video') {
+      handDragRef.current = { mode: 'video', el: dragHost };
+      return;
+    }
+    if (dragHost?.dataset.handDrag === 'files') {
+      handDragRef.current = { mode: 'files', el: dragHost };
+      return;
+    }
+    if (el.closest('.orb-container')) {
+      orbMotionRef.current.dragging = true;
+      handDragRef.current = { mode: 'orb', el: null };
+      return;
+    }
+    const scroller = el.closest('.np-list, .np-detail, .chat-messages, .sf-list, .modal-content') as HTMLElement | null;
+    if (scroller) {
+      handDragRef.current = { mode: 'scroll', el: scroller };
+    }
+  };
+  const handleHandDragMove = (dx: number, dy: number) => {
+    const d = handDragRef.current;
+    if (!d.mode) return;
+    if (d.mode === 'orb') {
+      orbMotionRef.current.rotY = Math.max(-1.6, Math.min(1.6, orbMotionRef.current.rotY + dx * 4.2));
+      orbMotionRef.current.rotX = Math.max(-1.2, Math.min(1.2, orbMotionRef.current.rotX + dy * 4.2));
+    } else if (d.mode === 'video') {
+      setVideoHandOffset(v => ({
+        ...v,
+        x: Math.max(-window.innerWidth * 0.4, Math.min(window.innerWidth * 0.4, v.x + dx * window.innerWidth)),
+        y: Math.max(-window.innerHeight * 0.35, Math.min(window.innerHeight * 0.35, v.y + dy * window.innerHeight)),
+      }));
+    } else if (d.mode === 'files') {
+      setFilesHandOffset(v => ({
+        x: Math.max(-window.innerWidth * 0.3, Math.min(window.innerWidth * 0.5, v.x + dx * window.innerWidth)),
+        y: Math.max(-window.innerHeight * 0.35, Math.min(window.innerHeight * 0.35, v.y + dy * window.innerHeight)),
+      }));
+    } else if (d.mode === 'scroll' && d.el) {
+      d.el.scrollTop -= dy * window.innerHeight * 1.3;
+    }
+  };
+  const handleHandDragEnd = () => {
+    orbMotionRef.current.dragging = false;
+    handDragRef.current = { mode: null, el: null };
+  };
+  const handleHandZoom = (factor: number) => {
+    if (video) {
+      setVideoHandOffset(v => ({ ...v, scale: Math.max(0.75, Math.min(1.32, v.scale * factor)) }));
+    } else {
+      orbMotionRef.current.scale = Math.max(0.72, Math.min(1.38, orbMotionRef.current.scale * factor));
+    }
+  };
+
   // Closing the fingers presses whatever is under the air pointer, like a mouse click
   const [clickFx, setClickFx] = useState<{ x: number; y: number; n: number } | null>(null);
   const handleHandClick = (x: number, y: number) => {
@@ -693,7 +882,17 @@ export function App() {
     target.dispatchEvent(new MouseEvent('mouseup', opts));
     target.dispatchEvent(new MouseEvent('click', opts));
   };
-  const gestures = useHandGestures({ enabled: gesturesOn, stream: camera.stream, tr: isTr, onGesture: handleGesture, onClick: handleHandClick });
+  const gestures = useHandGestures({
+    enabled: gesturesOn,
+    stream: camera.stream,
+    tr: isTr,
+    onGesture: handleGesture,
+    onClick: handleHandClick,
+    onDragStart: handleHandDragStart,
+    onDragMove: handleHandDragMove,
+    onDragEnd: handleHandDragEnd,
+    onZoom: handleHandZoom,
+  });
 
   const isActive = status === 'listening' || status === 'speaking' || status === 'processing';
 
@@ -945,7 +1144,7 @@ export function App() {
             <button
               className={`tool-btn ${isAlwaysListening ? 'on' : ''}`}
               onClick={toggleAlwaysListening}
-              data-tip={isAlwaysListening ? t('“Hey Shaz” açık', '“Hey Shaz” on') : t('“Hey Shaz” ile uyandır', 'Wake with “Hey Shaz”')}
+              data-tip={isAlwaysListening ? t('“Wake Up Shaz” açık', '“Wake Up Shaz” on') : t('“Wake Up Shaz” ile uyandır', 'Wake with “Wake Up Shaz”')}
               aria-pressed={isAlwaysListening}
               aria-label={t('Sürekli dinleme', 'Always listening')}
             >
@@ -1053,8 +1252,8 @@ export function App() {
                 <pointLight position={[-10, -10, -10]} intensity={0.8} color="#ff007f" />
                 <pointLight position={[0, 0, 5]} intensity={0.5} />
                 {orbStyle === 'galaxy'
-                  ? <OrbGalaxy status={status} audioLevel={audioLevel} />
-                  : <Orb status={status} audioLevel={audioLevel} />}
+                  ? <OrbGalaxy status={status} audioLevel={audioLevel} motionRef={orbMotionRef} />
+                  : <Orb status={status} audioLevel={audioLevel} motionRef={orbMotionRef} />}
               </Canvas>
             </motion.div>
 
@@ -1100,7 +1299,7 @@ export function App() {
                 )}
               </motion.div>
               <div className="stage-hint" style={{ visibility: isAlwaysListening && status === 'idle' ? 'visible' : 'hidden' }}>
-                {t('“Hey Shaz” demeniz yeterli', 'Just say “Hey Shaz”')}
+                {t('“Wake Up Shaz” demeniz yeterli', 'Just say “Wake Up Shaz”')}
               </div>
             </div>
           </div>
@@ -1137,18 +1336,51 @@ export function App() {
                 onClose={closeVideo}
                 command={videoCmd}
                 onPlayingChange={onVideoPlaying}
+                handOffset={videoHandOffset}
                 tr={isTr}
               />
             )}
           </AnimatePresence>
 
+          <SpatialFilesPanel
+            open={filesOpen}
+            files={quickFiles}
+            loading={filesLoading}
+            handOffset={filesHandOffset}
+            onOpenFile={(f) => void handleOpenQuickFile(f)}
+            onRefresh={() => void loadQuickFiles()}
+            onClose={() => setFilesOpen(false)}
+            tr={isTr}
+          />
+
+          <SpatialWheel
+            open={wheelOpen}
+            menu={wheelMenu}
+            onMenu={setWheelMenu}
+            onAction={handleWheelAction}
+            onClose={() => setWheelOpen(false)}
+            mirrorMode={mirrorMode}
+            isListening={isActive}
+            tr={isTr}
+          />
+
           {gesturesOn && (
-            <GestureHud
+            <GestureDock
               ready={gestures.ready}
               onRetry={camera.error ? camera.retry : undefined}
               error={gestures.error || camera.error}
               store={gestures.store}
               toast={gestureToast}
+              wheelOpen={wheelOpen}
+              filesOpen={filesOpen}
+              mirrorMode={mirrorMode}
+              isActive={isActive}
+              onToggleListen={handleOrbClick}
+              onToggleWheel={() => { setWheelMenu('root'); setWheelOpen(v => !v); }}
+              onOpenMenu={(m) => { setWheelMenu(m); setWheelOpen(true); }}
+              onToggleFiles={toggleFilesPanel}
+              onToggleMirror={() => setMirrorMode(!mirrorMode)}
+              onDisableGestures={() => { setGesturesOn(false); setWheelOpen(false); setFilesOpen(false); }}
               tr={isTr}
             />
           )}
@@ -1367,7 +1599,7 @@ export function App() {
           routines={routines}
           onChange={setRoutines}
           language={language}
-          onTry={(r) => { setShowRoutines(false); sendTextMessage(r.trigger.trim() ? r.trigger.trim() : 'Hey Shaz'); }}
+          onTry={(r) => { setShowRoutines(false); sendTextMessage(r.trigger.trim() ? r.trigger.trim() : 'Wake Up Shaz'); }}
         />
       </Sheet>
 
@@ -1453,14 +1685,14 @@ export function App() {
           </div>
         </div>
         <div className="group-footnote">
-          {t('Örn. “Hey Shaz” dediğinizde “Merhaba efendim, hoş geldiniz” deyip Brave’i açsın.', 'E.g. when you say “Hey Shaz”, greet you and open Brave.')}
+          {t('Örn. “Wake Up Shaz” dediğinizde “Merhaba efendim, hoş geldiniz” deyip Brave’i açsın.', 'E.g. when you say “Wake Up Shaz”, greet you and open Brave.')}
         </div>
 
         <div className="group-label" style={{ marginTop: 16 }}>{t('Arka Plan', 'Background')}</div>
         <div className="group">
           <div className="group-row">
-            <span>{t('“Hey Shaz” ile uyandır', 'Wake with “Hey Shaz”')}</span>
-            <Switch checked={isAlwaysListening} onChange={toggleAlwaysListening} label={t('“Hey Shaz” ile uyandır', 'Wake with “Hey Shaz”')} />
+            <span>{t('“Wake Up Shaz” ile uyandır', 'Wake with “Wake Up Shaz”')}</span>
+            <Switch checked={isAlwaysListening} onChange={toggleAlwaysListening} label={t('“Wake Up Shaz” ile uyandır', 'Wake with “Wake Up Shaz”')} />
           </div>
           {isElectronApp && (
             <>
@@ -1482,8 +1714,8 @@ export function App() {
         </div>
         <div className="group-footnote">
           {t(
-            'Pencereyi kapatınca Shaz tepside çalışmaya devam eder; “Hey Shaz” dediğinizde açılır. Arka planda yalnızca kısa konuşmalar uyanma kelimesi için Gemini’ye gönderilir.',
-            'Closing the window keeps Shaz in the tray; say “Hey Shaz” to bring it back. In the background only short utterances are sent to Gemini to check for the wake word.'
+            'Pencereyi kapatınca Shaz tepside çalışmaya devam eder; “Wake Up Shaz” dediğinizde açılır. Arka planda yalnızca kısa konuşmalar uyanma kelimesi için Gemini’ye gönderilir.',
+            'Closing the window keeps Shaz in the tray; say “Wake Up Shaz” to bring it back. In the background only short utterances are sent to Gemini to check for the wake word.'
           )}
         </div>
 
@@ -1634,11 +1866,12 @@ function HandCursor({ store, clickFx }: { store: HandStore; clickFx: { x: number
     <>
       {hand.visible && (
         <span
-          className={`hand-cursor ${hand.pressed ? 'pressed' : ''} ${hovered.current ? 'over' : ''}`}
+          className={`hand-cursor ${hand.pressed ? 'pressed' : ''} ${hand.dragging ? 'dragging' : ''} ${hovered.current ? 'over' : ''}`}
           style={{
             transform: `translate(${hand.x * window.innerWidth}px, ${hand.y * window.innerHeight}px)`,
             // The ring closes in as thumb and index approach, so the user sees the click coming
             ['--pinch' as string]: hand.pinch.toFixed(3),
+            ['--peace' as string]: hand.peace.toFixed(3),
           }}
           aria-hidden="true"
         >
@@ -1661,52 +1894,6 @@ function HandCursor({ store, clickFx }: { store: HandStore; clickFx: { x: number
         )}
       </AnimatePresence>
     </>
-  );
-}
-
-/** Hand-tracking status chip and the toast that names the last gesture. */
-function GestureHud({ ready, error, store, toast, tr, onRetry }: {
-  ready: boolean;
-  error: string;
-  onRetry?: () => void;
-  store: HandStore;
-  toast: { label: string; n: number } | null;
-  tr: boolean;
-}) {
-  const hand = useHandState(store);
-  const text = error
-    ? error
-    : !ready
-      ? (tr ? 'El takibi hazırlanıyor…' : 'Starting hand tracking…')
-      : hand.visible
-        ? (hand.pressed
-          ? (tr ? 'Tıklandı' : 'Clicked')
-          : (tr ? 'Başparmak ve işaret parmağını birleştirince tıklar' : 'Pinch thumb and index finger to click'))
-        : (tr ? 'Avucunuzu kameraya gösterin' : 'Show your palm to the camera');
-  return (
-    <div className="gesture-hud" role="status" aria-live="polite">
-      <AnimatePresence mode="popLayout">
-        {toast && (
-          <motion.div
-            key={toast.n}
-            className="gesture-toast"
-            initial={{ opacity: 0, y: 8, scale: 0.92 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: -6, scale: 0.96 }}
-            transition={{ type: 'spring', bounce: 0.2, duration: 0.35 }}
-          >
-            {toast.label}
-          </motion.div>
-        )}
-      </AnimatePresence>
-      <div className={`gesture-chip ${error ? 'error' : hand.visible ? 'live' : ''} ${hand.pressed ? 'pressed' : ''}`}>
-        <span className="gesture-ring"><Icon.hand size={13} /></span>
-        <span className="gesture-text">{text}</span>
-        {error && onRetry && (
-          <button className="gesture-retry" onClick={onRetry}>{tr ? 'Tekrar dene' : 'Try again'}</button>
-        )}
-      </div>
-    </div>
   );
 }
 

@@ -3053,6 +3053,11 @@ html.is-mini #app {
 .hand-cursor.over .hand-cursor-ring { border-color: var(--blue); background: color-mix(in srgb, var(--blue) 22%, transparent); }
 .hand-cursor.pressed .hand-cursor-ring { border-color: #fff; background: var(--blue); }
 .hand-cursor.pressed .hand-cursor-dot { background: #fff; }
+.hand-cursor.dragging .hand-cursor-ring {
+  border-color: #fff;
+  background: color-mix(in srgb, var(--blue) 85%, transparent);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--blue) 28%, transparent), 0 6px 20px rgba(0, 0, 0, 0.45);
+}
 
 .hand-click-fx {
   position: fixed;
@@ -3112,3 +3117,402 @@ html.is-mini #app {
 .mirror-time { transition: font-size 0.35s var(--ease-out); }
 .main-content.news-open .mirror-clock { opacity: 0; }
 .main-content.video-open .mirror-time { font-size: 34px; }
+
+
+/* ==========================================================================
+   Spatial Hub — Apple visionOS glass dock, radial quick ring & files card
+   ========================================================================== */
+
+.gesture-dock-wrap {
+  position: absolute;
+  left: 50%;
+  bottom: 14px;
+  transform: translateX(-50%);
+  z-index: 140;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+  max-width: calc(100% - 24px);
+}
+
+.gesture-dock {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 5px 8px 5px 6px;
+  border-radius: 24px;
+  background: rgba(28, 28, 30, 0.76);
+  backdrop-filter: blur(36px) saturate(190%);
+  -webkit-backdrop-filter: blur(36px) saturate(190%);
+  border: 0.5px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.38), inset 0 0.5px 0 rgba(255, 255, 255, 0.14);
+  color: var(--label-2);
+}
+
+.gesture-dock.live .gesture-ring {
+  background: color-mix(in srgb, var(--green) 24%, transparent);
+  color: var(--green);
+}
+
+.gesture-dock.pressed .gesture-ring {
+  background: var(--blue);
+  color: #fff;
+}
+
+.gesture-dock.error {
+  color: var(--red);
+  padding-right: 12px;
+}
+
+.gesture-dock.error .gesture-ring {
+  background: color-mix(in srgb, var(--red) 22%, transparent);
+  color: var(--red);
+}
+
+.gd-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.gd-text {
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 170px;
+}
+
+.gesture-dock.error .gd-text {
+  max-width: min(440px, 60vw);
+  white-space: normal;
+  line-height: 1.3;
+  padding: 2px 0;
+}
+
+.gd-sep {
+  width: 0.5px;
+  height: 20px;
+  background: var(--hairline);
+  flex-shrink: 0;
+}
+
+.gd-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.gd-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: 0;
+  background: transparent;
+  color: var(--label);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 0.16s var(--ease-out), transform 0.14s var(--ease-out), color 0.16s var(--ease-out);
+}
+
+.gd-btn:hover {
+  background: var(--fill-2);
+}
+
+.gd-btn:active {
+  transform: scale(0.92);
+}
+
+.gd-btn.on {
+  background: var(--blue);
+  color: #fff;
+}
+
+.gd-btn.close:hover {
+  background: color-mix(in srgb, var(--red) 22%, transparent);
+  color: var(--red);
+}
+
+/* Radial Quick Control Wheel */
+.spatial-wheel-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 165;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.28);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+.spatial-wheel {
+  position: relative;
+  width: 344px;
+  height: 344px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.sw-ring-track {
+  position: absolute;
+  inset: 14px;
+  border-radius: 50%;
+  background: rgba(24, 24, 28, 0.56);
+  backdrop-filter: blur(42px) saturate(190%);
+  -webkit-backdrop-filter: blur(42px) saturate(190%);
+  border: 0.5px solid rgba(255, 255, 255, 0.15);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.52), inset 0 0.5px 0 rgba(255, 255, 255, 0.16);
+}
+
+.sw-node {
+  position: absolute;
+  width: 72px;
+  height: 72px;
+  border-radius: 22px;
+  border: 0.5px solid rgba(255, 255, 255, 0.14);
+  background: rgba(44, 44, 48, 0.8);
+  backdrop-filter: blur(24px);
+  -webkit-backdrop-filter: blur(24px);
+  color: var(--label);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  cursor: pointer;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.3);
+  transition: background 0.18s var(--ease-out), border-color 0.18s var(--ease-out), color 0.18s var(--ease-out), box-shadow 0.18s var(--ease-out);
+}
+
+.sw-node:hover,
+.sw-node.hand-hover {
+  background: rgba(64, 64, 70, 0.92);
+  border-color: rgba(255, 255, 255, 0.34);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.45);
+}
+
+.sw-node.active {
+  background: color-mix(in srgb, var(--blue) 28%, rgba(36, 36, 40, 0.9));
+  border-color: color-mix(in srgb, var(--blue) 75%, transparent);
+}
+
+.sw-node.tone-blue .sw-node-icon { color: #5ac8fa; }
+.sw-node.tone-green .sw-node-icon { color: var(--green); }
+.sw-node.tone-orange .sw-node-icon { color: var(--orange); }
+.sw-node.tone-red .sw-node-icon { color: var(--red); }
+
+.sw-node-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.sw-node-label {
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 1.1;
+  max-width: 64px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sw-center {
+  position: relative;
+  z-index: 2;
+  width: 96px;
+  height: 96px;
+  border-radius: 50%;
+  border: 0.5px solid rgba(255, 255, 255, 0.18);
+  background: rgba(34, 34, 38, 0.92);
+  color: var(--label);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  cursor: pointer;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.42), inset 0 0.5px 0 rgba(255, 255, 255, 0.16);
+  transition: background 0.16s var(--ease-out), transform 0.14s var(--ease-out);
+}
+
+.sw-center:hover {
+  background: rgba(54, 54, 60, 0.96);
+}
+
+.sw-center:active {
+  transform: scale(0.95);
+}
+
+.sw-center-icon {
+  display: flex;
+  color: var(--label-2);
+  margin-bottom: 1px;
+}
+
+.sw-center-title {
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.sw-center-sub {
+  font-size: 10.5px;
+  color: var(--label-3);
+}
+
+/* Quick Files Floating Glass Card */
+.spatial-files {
+  position: absolute;
+  top: 76px;
+  left: 24px;
+  z-index: 155;
+  width: min(340px, calc(100% - 32px));
+  max-height: min(460px, calc(100vh - 170px));
+  display: flex;
+  flex-direction: column;
+  border-radius: 18px;
+  background: rgba(28, 28, 30, 0.82);
+  backdrop-filter: blur(42px) saturate(190%);
+  -webkit-backdrop-filter: blur(42px) saturate(190%);
+  border: 0.5px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 22px 54px rgba(0, 0, 0, 0.5), inset 0 0.5px 0 rgba(255, 255, 255, 0.16);
+  overflow: hidden;
+}
+
+.sf-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 12px 10px 14px;
+  border-bottom: 0.5px solid var(--separator);
+}
+
+.sf-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.sf-badge {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--blue) 22%, transparent);
+  color: #5ac8fa;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.sf-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--label);
+}
+
+.sf-sub {
+  font-size: 11px;
+  color: var(--label-3);
+}
+
+.sf-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.sf-list {
+  padding: 8px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.sf-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 10px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--label);
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.15s var(--ease-out);
+}
+
+.sf-row:hover {
+  background: var(--fill-3);
+}
+
+.sf-ext {
+  min-width: 38px;
+  height: 28px;
+  padding: 0 6px;
+  border-radius: 8px;
+  background: var(--fill-2);
+  color: var(--label-2);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.sf-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.sf-name {
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sf-folder {
+  font-size: 11px;
+  color: var(--label-3);
+}
+
+.sf-empty {
+  padding: 28px 14px;
+  text-align: center;
+  font-size: 12.5px;
+  color: var(--label-3);
+}
+
+.main-content.video-open:not(.news-open) .ai-presence {
+  bottom: 70px;
+}
+
+@media (max-width: 640px) {
+  .gd-text { display: none; }
+  .gd-sep { display: none; }
+  .spatial-wheel { transform: scale(0.86); }
+}

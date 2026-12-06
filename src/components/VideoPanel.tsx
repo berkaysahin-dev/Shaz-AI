@@ -10,6 +10,8 @@ interface Props {
   /** Latest command from voice or gestures; `n` changes on every new command */
   command: { cmd: PlayerCommand; n: number } | null;
   onPlayingChange?: (playing: boolean) => void;
+  /** Optional offset & scale driven by hand pinch-drag and two-hand zoom */
+  handOffset?: { x: number; y: number; scale: number };
   tr: boolean;
 }
 
@@ -19,7 +21,7 @@ const stroke = { fill: 'none', stroke: 'currentColor', strokeWidth: 1.9, strokeL
  * Floating in-app YouTube player (macOS "Picture in Picture" style window).
  * Controlled through the iframe's postMessage API, so no YouTube script is loaded.
  */
-export function VideoPanel({ videos, index, onIndex, onClose, command, onPlayingChange, tr }: Props) {
+export function VideoPanel({ videos, index, onIndex, onClose, command, onPlayingChange, handOffset, tr }: Props) {
   const frameRef = useRef<HTMLIFrameElement | null>(null);
   const dragControls = useDragControls();
   const [large, setLarge] = useState(false);
@@ -80,15 +82,21 @@ export function VideoPanel({ videos, index, onIndex, onClose, command, onPlaying
   return (
     <motion.div
       className={`video-panel ${large ? 'large' : ''}`}
+      data-hand-drag="video"
       drag
       dragListener={false}
       dragControls={dragControls}
       dragMomentum={false}
       dragElastic={0.06}
       initial={{ opacity: 0, scale: 0.94, y: 18 }}
-      animate={{ opacity: 1, scale: 1, y: 0 }}
+      animate={{
+        opacity: 1,
+        scale: handOffset?.scale ?? 1,
+        x: handOffset?.x ?? 0,
+        y: handOffset?.y ?? 0,
+      }}
       exit={{ opacity: 0, scale: 0.96, y: 10 }}
-      transition={{ type: 'spring', bounce: 0.14, duration: 0.5 }}
+      transition={{ type: 'spring', bounce: 0, duration: 0.35 }}
       layout
       role="dialog"
       aria-label="YouTube"

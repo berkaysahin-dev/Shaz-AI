@@ -2,7 +2,7 @@ import { useMemo, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import type { ShazStatus } from '../hooks/useShaz';
-import { Orb } from './Orb';
+import { Orb, type OrbMotion } from './Orb';
 
 // "Galaxy" look: the classic orb (Orb.tsx, unchanged) sits at the heart of a distant spiral
 // galaxy with nebula clouds and a twinkling star field. Settings › Orb style switches back.
@@ -10,6 +10,7 @@ import { Orb } from './Orb';
 interface Props {
   status: ShazStatus;
   audioLevel: number;
+  motionRef?: React.MutableRefObject<OrbMotion>;
 }
 
 // core, arms, outer rim — per status
@@ -271,7 +272,8 @@ const NEBULAE = [
   { pos: [0.5, 0, -0.95], scale: 1.8, color: '#2fd6ff', opacity: 0.17, spin: -0.02 },
 ] as const;
 
-export function OrbGalaxy({ status, audioLevel }: Props) {
+export function OrbGalaxy({ status, audioLevel, motionRef }: Props) {
+  const rootRef = useRef<THREE.Group>(null);
   const texture = useMemo(() => glowTexture(), []);
   const audio = useRef(0);
   const diskRef = useRef<THREE.Group>(null);
@@ -295,10 +297,21 @@ export function OrbGalaxy({ status, audioLevel }: Props) {
       coreGlowMat.current.color.lerp(glowTarget.set(PALETTE[status]?.[1] || PALETTE.idle[1]), 0.05);
       coreGlowMat.current.opacity = 0.32 + audio.current * 0.35 + Math.sin(t * 1.6) * 0.03;
     }
+    if (rootRef.current && motionRef) {
+      const m = motionRef.current;
+      if (!m.dragging) {
+        m.rotX *= 0.96;
+        m.rotY *= 0.96;
+      }
+      rootRef.current.rotation.x = THREE.MathUtils.lerp(rootRef.current.rotation.x, m.rotX, 0.14);
+      rootRef.current.rotation.y = THREE.MathUtils.lerp(rootRef.current.rotation.y, m.rotY, 0.14);
+      const s = THREE.MathUtils.lerp(rootRef.current.scale.x, m.scale, 0.14);
+      rootRef.current.scale.setScalar(s);
+    }
   });
 
   return (
-    <group>
+    <group ref={rootRef}>
       <StarField />
 
       <group ref={diskRef} rotation={[-0.92, 0, 0.32]}>
