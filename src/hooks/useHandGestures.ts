@@ -132,6 +132,24 @@ const TRACE_MAX = 3600;
 const trace: HandFrame[] = [];
 (window as any).__shazHandTrace = trace;
 
+/** Converts mirrored webcam coordinates (0..1) into exact window coordinates matching `object-fit: cover`. */
+function cameraToWindow(mx: number, my: number, video: HTMLVideoElement): { x: number; y: number } {
+  const vw = video.videoWidth;
+  const vh = video.videoHeight;
+  const ww = window.innerWidth;
+  const wh = window.innerHeight;
+  if (!vw || !vh || !ww || !wh) return { x: mx, y: my };
+  const scale = Math.max(ww / vw, wh / vh);
+  const rw = vw * scale;
+  const rh = vh * scale;
+  const ox = (ww - rw) / 2;
+  const oy = (wh - rh) / 2;
+  return {
+    x: Math.max(0, Math.min(1, (ox + mx * rw) / ww)),
+    y: Math.max(0, Math.min(1, (oy + my * rh) / wh)),
+  };
+}
+
 /** Reads one hand. `wasPinched` carries hysteresis from the previous frame. */
 function readHand(lm: NormalizedLandmark[], world: Landmark[] | undefined, wasPinched: boolean) {
   const wrist = lm[0];
@@ -149,17 +167,33 @@ function readHand(lm: NormalizedLandmark[], world: Landmark[] | undefined, wasPi
   const pinch = Math.max(0, Math.min(1, (PINCH_PREVIEW - ratio) / (PINCH_PREVIEW - PINCH.press)));
   // Two-finger peace pose (index + middle clearly up, ring + pinky curled, not pinched)
   const peace = inFrame && !pinched && ext[0] && ext[1] && curled[2] && curled[3] && ratio >= PINCH.open;
-  // Palm centre (wrist and the four knuckles) barely moves while pinching, so the pointer
-  // stays on target. The camera image is mirrored on screen: flip x to match what the user sees.
+  // Palm centre is stable for swipe/wave gestures; index fingertip (blending toward thumb tip as
+  // pinch closes) places the air cursor directly on the user's finger.
   const palm = [lm[0], lm[5], lm[9], lm[13], lm[17]];
-  const px = palm.reduce((s, p) => s + p.x, 0) / palm.length;
-  const py = palm.reduce((s, p) => s + p.y, 0) / palm.length;
-  return { x: 1 - px, y: py, size, ratio, inFrame, open: extended >= 3 && !pinched, peace, pinched, pinch };
+  const palmX = palm.reduce((s, p) => s + p.x, 0) / palm.length;
+  const palmY = palm.reduce((s, p) => s + p.y, 0) / palm.length;
+  const blend = pinch * 0.45;
+  const tipX = lm[8].x * (1 - blend) + ((lm[4].x + lm[8].x) * 0.5) * blend;
+  const tipY = lm[8].y * (1 - blend) + ((lm[4].y + lm[8].y) * 0.5) * blend;
+  return {
+    x: 1 - tipX,
+    y: tipY,
+    palmX: 1 - palmX,
+    palmY,
+    size,
+    ratio,
+    inFrame,
+    open: extended >= 3 && !pinched,
+    peace,
+    pinched,
+    pinch,
+  };
 }
 
 export function useHandGestures(opts: {
   enabled: boolean;
   stream: MediaStream | null;
+  direct?: boolean;
   tr?: boolean;
   onGesture: (g: Gesture) => void;
   /** Called with a window position (0..1) when the user pinches */
@@ -271,8 +305,10 @@ export function useHandGestures(opts: {
           twoHandSpan = null;
         }
 
-        const p = pointer.update({ t: now, x: h.x, y: h.y, closed: h.pinched, ratio: h.ratio });
-        log({ t: now, found: true, x: +h.x.toFixed(3), y: +h.y.toFixed(3), size: +h.size.toFixed(3), pinch: +h.ratio.toFixed(3), pinched: h.pinched, inFrame: h.inFrame, click: !!(p.active && p.click), shown: p.active });
+        const direct = !!cb.current.direct;
+        const pt = direct ? cameraToWindow(h.x, h.y, video) : { x: h.x, y: h.y };
+        const p = pointer.update({ t: now, x: pt.x, y: pt.y, closed: h.pinched, ratio: h.ratio, mapped: direct });
+        log({ t: now, found: true, x: +pt.x.toFixed(3), y: +pt.y.toFixed(3), size: +h.size.toFixed(3), pinch: +h.ratio.toFixed(3), pinched: h.pinched, inFrame: h.inFrame, click: !!(p.active && p.click), shown: p.active });
         if (!p.active) return; // still settling: a brief false detection never shows or clicks
         if (p.click) cb.current.onClick(p.click.x, p.click.y);
         if (p.dragStart) cb.current.onDragStart?.(p.dragStart.x, p.dragStart.y);
@@ -280,7 +316,7 @@ export function useHandGestures(opts: {
         if (p.dragEnd) cb.current.onDragEnd?.();
         // Swipes, waves, and peace pose never trigger while actively dragging
         if (!p.dragging) {
-          const g = tracker.push({ t: now, x: h.x, y: h.y, open: h.open, peace: h.peace });
+          const g = tracker.push({ t: now, x: h.palmX, y: h.palmY, open: h.open, peace: h.peace });
           if (g) cb.current.onGesture(g);
         }
         setHand({

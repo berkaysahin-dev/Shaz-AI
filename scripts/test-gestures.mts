@@ -190,6 +190,15 @@ function ratioPointer(durationMs: number, path: RPath) {
   }
   check('pinch and move triggers drag lifecycle', starts === 1 && moves > 3 && ends === 1, JSON.stringify({ starts, moves, ends }));
 }
+{
+  // Direct mapped coordinates stay 1:1 with the fingertip in mirror mode
+  const p = new HandPointer();
+  let last = { x: 0, y: 0 };
+  for (let t = 0; t <= 400; t += 33) {
+    last = p.update({ t, x: 0.62, y: 0.34, closed: false, mapped: true });
+  }
+  check('direct mirror mapping keeps cursor on fingertip', near(last.x, 0.62, 0.01) && near(last.y, 0.34, 0.01), JSON.stringify(last));
+}
 gestures('peace pose held toggles hub once', 1500, t => ({ x: 0.5, y: 0.5, open: false, peace: t > 200 && t < 900 }), ['peace'], false);
 
 console.log(failed ? `${failed} FAILED` : 'ALL PASSED');

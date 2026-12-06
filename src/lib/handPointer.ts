@@ -4,13 +4,15 @@
 export interface PointerSample {
   /** Milliseconds, monotonic */
   t: number;
-  /** Knuckle point in mirrored camera space, 0..1 (stays put while the fingers close) */
+  /** Pointer point in mirrored camera space, 0..1 (or already window-mapped when `mapped` is true) */
   x: number;
   y: number;
   /** Raw per-frame reading: thumb and index tips touching (see pinchClosed) */
   closed: boolean;
   /** Thumb-to-index distance over palm length; only a pinch from a clearly open hand clicks */
   ratio?: number;
+  /** When true, x/y are already exact window coordinates (skip boxX/boxY remapping) */
+  mapped?: boolean;
 }
 
 /**
@@ -100,12 +102,12 @@ class OneEuro {
   private x: number | null = null;
   private dx = 0;
   reset() { this.x = null; this.dx = 0; }
-  filter(v: number, dt: number): number {
+  filter(v: number, dt: number, minCutoff = POINTER_TUNING.minCutoff, beta = POINTER_TUNING.beta): number {
     const T = POINTER_TUNING;
     if (this.x === null) { this.x = v; return v; }
     const rawDx = (v - this.x) / dt;
     this.dx += smoothingFactor(dt, T.dCutoff) * (rawDx - this.dx);
-    const cutoff = T.minCutoff + T.beta * Math.abs(this.dx);
+    const cutoff = minCutoff + beta * Math.abs(this.dx);
     this.x += smoothingFactor(dt, cutoff) * (v - this.x);
     return this.x;
   }
@@ -175,9 +177,12 @@ export class HandPointer {
     const dt = Math.max(0.008, (s.t - (this.lastT || s.t - 33)) / 1000);
     this.lastT = s.t;
 
-    const target = mapToWindow(s.x, s.y);
-    const fx = this.fx.filter(target.x, dt);
-    const fy = this.fy.filter(target.y, dt);
+    const target = s.mapped ? { x: clamp01(s.x), y: clamp01(s.y) } : mapToWindow(s.x, s.y);
+    // Direct mirror tracking uses higher responsiveness so the cursor stays glued on the fingertip
+    const minCut = s.mapped ? 1.4 : T.minCutoff;
+    const beta = s.mapped ? 4.0 : T.beta;
+    const fx = this.fx.filter(target.x, dt, minCut, beta);
+    const fy = this.fy.filter(target.y, dt, minCut, beta);
     const prevPx = this.px;
     const prevPy = this.py;
 
