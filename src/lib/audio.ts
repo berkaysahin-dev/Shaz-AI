@@ -1,9 +1,11 @@
 // Audio helpers: one shared AudioContext, UI sounds, microphone capture with
 // voice activity detection, and playback that reports its level to the orb.
 
-export type ShazSoundType = 'wake' | 'start' | 'stop' | 'success' | 'process' | 'error';
+export type ShazSoundType = 'wake' | 'start' | 'stop' | 'success' | 'process' | 'error' | 'tap';
 
 let sharedCtx: AudioContext | null = null;
+let soundBus: { input: GainNode; ctx: AudioContext } | null = null;
+let lastSoundAt = 0;
 
 // Chromium caps how many AudioContexts a page may hold, so every sound and every
 // playback goes through this one instead of creating (and leaking) a new one.
@@ -11,50 +13,162 @@ export function getAudioContext(): AudioContext {
   if (!sharedCtx || sharedCtx.state === 'closed') {
     const Ctx = window.AudioContext || (window as any).webkitAudioContext;
     sharedCtx = new Ctx();
+    soundBus = null;
   }
   if (sharedCtx.state === 'suspended') sharedCtx.resume().catch(() => {});
   return sharedCtx;
 }
 
-function tone(ctx: AudioContext, freq: number, start: number, dur: number, peak: number, type: OscillatorType = 'sine', endFreq?: number) {
-  const osc = ctx.createOscillator();
-  const gain = ctx.createGain();
-  osc.type = type;
-  osc.frequency.setValueAtTime(freq, start);
-  if (endFreq) osc.frequency.exponentialRampToValueAtTime(endFreq, start + dur * 0.8);
-  gain.gain.setValueAtTime(0, start);
-  gain.gain.linearRampToValueAtTime(peak, start + 0.015);
-  gain.gain.exponentialRampToValueAtTime(0.0008, start + dur);
-  osc.connect(gain);
-  gain.connect(ctx.destination);
-  osc.start(start);
-  osc.stop(start + dur + 0.02);
+// Build a tiny stereo impulse response once for subtle studio air around UI chimes.
+function createRoomImpulse(ctx: AudioContext): AudioBuffer {
+  const len = Math.floor(ctx.sampleRate * 0.19);
+  const buf = ctx.createBuffer(2, len, ctx.sampleRate);
+  for (let ch = 0; ch < 2; ch++) {
+    const data = buf.getChannelData(ch);
+    for (let i = 0; i < len; i++) {
+      const env = Math.pow(1 - i / len, 2.8);
+      data[i] = (Math.random() * 2 - 1) * env;
+    }
+  }
+  return buf;
+}
+
+function getSoundBus(ctx: AudioContext): GainNode {
+  if (soundBus && soundBus.ctx === ctx) return soundBus.input;
+
+  const input = ctx.createGain();
+  const lpf = ctx.createBiquadFilter();
+  lpf.type = 'lowpass';
+  lpf.frequency.value = 5400;
+  lpf.Q.value = 0.65;
+
+  const comp = ctx.createDynamicsCompressor();
+  comp.threshold.value = -14;
+  comp.knee.value = 12;
+  comp.ratio.value = 3;
+  comp.attack.value = 0.004;
+  comp.release.value = 0.12;
+
+  const dry = ctx.createGain();
+  dry.gain.value = 0.88;
+
+  const wet = ctx.createGain();
+  wet.gain.value = 0.14;
+
+  const conv = ctx.createConvolver();
+  conv.buffer = createRoomImpulse(ctx);
+
+  input.connect(lpf);
+  lpf.connect(dry);
+  lpf.connect(conv);
+  conv.connect(wet);
+  dry.connect(comp);
+  wet.connect(comp);
+  comp.connect(ctx.destination);
+
+  soundBus = { input, ctx };
+  return input;
+}
+
+interface ChimeOptions {
+  freq: number;
+  start: number;
+  dur: number;
+  peak: number;
+  pan?: number;
+  endFreq?: number;
+  warmth?: number;
+}
+
+// Acoustic glass-bell voice: pure fundamental + fast-decaying 2nd & subtle 3rd overtones
+function chime(ctx: AudioContext, bus: GainNode, opts: ChimeOptions) {
+  const { freq, start, dur, peak, pan = 0, endFreq, warmth = 0.18 } = opts;
+
+  const out = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
+  if (out) {
+    out.pan.setValueAtTime(Math.max(-0.6, Math.min(0.6, pan)), start);
+    out.connect(bus);
+  }
+  const dest: AudioNode = out ?? bus;
+
+  const partials: [number, number, number][] = [
+    [1, 1, dur],
+    [2, warmth, dur * 0.45],
+    [3, warmth * 0.25, dur * 0.22],
+  ];
+
+  for (const [mult, weight, pDur] of partials) {
+    if (weight <= 0.002) continue;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(freq * mult, start);
+    if (endFreq) {
+      osc.frequency.exponentialRampToValueAtTime(Math.max(40, endFreq * mult), start + Math.min(0.06, pDur * 0.5));
+    }
+    const amp = peak * weight;
+    g.gain.setValueAtTime(0.0001, start);
+    g.gain.linearRampToValueAtTime(amp, start + 0.006);
+    g.gain.exponentialRampToValueAtTime(0.0001, start + pDur);
+    osc.connect(g);
+    g.connect(dest);
+    osc.start(start);
+    osc.stop(start + pDur + 0.025);
+  }
 }
 
 export function playShazSound(type: ShazSoundType) {
   try {
+    const nowMs = performance.now();
+    // Prevent stacked chimes when a gesture click and its action fire in the same frame
+    if (type !== 'wake' && type !== 'error' && nowMs - lastSoundAt < 55) return;
+    lastSoundAt = nowMs;
+
     const ctx = getAudioContext();
-    const now = ctx.currentTime + 0.01;
+    const bus = getSoundBus(ctx);
+    const t = ctx.currentTime + 0.008;
+
     switch (type) {
       case 'wake':
-        [587.33, 880, 1174.66].forEach((f, i) => tone(ctx, f, now + i * 0.045, 0.28, 0.1));
+        // Warm Dsus2 glass-bell bloom (D5 -> A5 -> E6)
+        chime(ctx, bus, { freq: 587.33, start: t, dur: 0.34, peak: 0.085, pan: -0.22, warmth: 0.2 });
+        chime(ctx, bus, { freq: 880.0, start: t + 0.048, dur: 0.36, peak: 0.08, pan: 0.0, warmth: 0.18 });
+        chime(ctx, bus, { freq: 1318.51, start: t + 0.096, dur: 0.44, peak: 0.065, pan: 0.24, warmth: 0.14 });
         break;
+
       case 'start':
-        tone(ctx, 659.25, now, 0.16, 0.08, 'sine', 1318.51);
-        tone(ctx, 987.77, now, 0.16, 0.04, 'triangle', 1975.53);
+        // Crisp upward two-tone readiness cue (E5 -> A5)
+        chime(ctx, bus, { freq: 659.25, start: t, dur: 0.18, peak: 0.072, pan: -0.12, warmth: 0.16 });
+        chime(ctx, bus, { freq: 880.0, start: t + 0.042, dur: 0.24, peak: 0.075, pan: 0.12, warmth: 0.2 });
         break;
+
       case 'stop':
-        tone(ctx, 880, now, 0.15, 0.07, 'sine', 440);
+        // Soft descending settle (E5 -> B4)
+        chime(ctx, bus, { freq: 659.25, start: t, dur: 0.15, peak: 0.06, pan: 0.1, warmth: 0.12 });
+        chime(ctx, bus, { freq: 493.88, start: t + 0.044, dur: 0.22, peak: 0.062, pan: -0.1, warmth: 0.1 });
         break;
+
       case 'success':
-        [783.99, 1318.51].forEach((f, i) => tone(ctx, f, now + i * 0.05, 0.22, 0.08));
+        // Bright major-ninth confirmation (A5 -> C#6 -> E6 whisper)
+        chime(ctx, bus, { freq: 880.0, start: t, dur: 0.22, peak: 0.065, pan: -0.14, warmth: 0.18 });
+        chime(ctx, bus, { freq: 1108.73, start: t + 0.048, dur: 0.28, peak: 0.07, pan: 0.14, warmth: 0.16 });
+        chime(ctx, bus, { freq: 1318.51, start: t + 0.092, dur: 0.3, peak: 0.032, pan: 0.22, warmth: 0.1 });
         break;
+
       case 'process':
-        tone(ctx, 523.25, now, 0.12, 0.04);
+        // Feather-light muted marimba pulse
+        chime(ctx, bus, { freq: 739.99, start: t, dur: 0.12, peak: 0.034, warmth: 0.1 });
         break;
+
+      case 'tap':
+        // Tactile spatial glass click for air-pinch and gesture controls
+        chime(ctx, bus, { freq: 1120, endFreq: 760, start: t, dur: 0.055, peak: 0.055, warmth: 0.22 });
+        break;
+
       case 'error':
-        tone(ctx, 330, now, 0.14, 0.07, 'triangle', 220);
-        tone(ctx, 247, now + 0.12, 0.2, 0.06, 'triangle', 165);
+        // Calm, rounded low wooden-glass double pulse (D4 -> A3)
+        chime(ctx, bus, { freq: 293.66, start: t, dur: 0.16, peak: 0.075, pan: -0.08, warmth: 0.14 });
+        chime(ctx, bus, { freq: 220.0, start: t + 0.105, dur: 0.24, peak: 0.08, pan: 0.08, warmth: 0.12 });
         break;
     }
   } catch (e) {

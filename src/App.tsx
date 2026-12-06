@@ -757,7 +757,7 @@ export function App() {
   }, [closeVideo, handleAnalyzeScreen, handleLoadNotes, handleMediaControl, loadQuickFiles, mirrorMode, openNews, sendVideo, setMirrorMode, startListening, stopListening, stopVoiceChat, uiTools, video]);
 
   const handleGesture = (g: Gesture) => {
-    playShazSound('success');
+    playShazSound('tap');
     if (g === 'peace') {
       setWheelOpen((prev) => {
         const next = !prev;
@@ -870,7 +870,7 @@ export function App() {
     setClickFx(f => ({ x, y, n: (f?.n || 0) + 1 }));
     const target = handTargetAt(x, y);
     if (!target) return;
-    playShazSound('success');
+    playShazSound('tap');
     if (target.tagName === 'IFRAME') { sendVideo('toggle'); showGesture('pause'); return; }
     if (target.matches('input, textarea, select')) { (target as HTMLInputElement).focus(); return; }
     const cx = x * window.innerWidth;
