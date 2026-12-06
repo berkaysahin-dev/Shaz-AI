@@ -60,7 +60,7 @@ function isOwnEcho(heard: string, spoken: string): boolean {
   if (!h.length || !spoken) return false;
   const s = new Set(words(spoken));
   const overlap = h.filter(w => s.has(w)).length / h.length;
-  return overlap >= 0.6;
+  return overlap >= (h.length <= 3 ? 0.5 : 0.6);
 }
 
 function readPref<T extends string | number | boolean>(key: string, fallback: T): T {
@@ -243,20 +243,37 @@ async function runTool(name: string, args: any, ui?: UiToolHandler | null): Prom
    -------------------------------------------------------------------------- */
 
 // How "Shaz" comes back from speech-to-text, especially with a Turkish accent:
-// "Shaz", "Shaz'a", "Şaz", "Şaz'ın", "Chaz", "Schaz", "Shahz"… (a bare "saz" is a
-// common Turkish word, so it does not count)
+// "Shaz", "Shaz'a", "Şaz", "Şaz'ın", "Chaz", "Schaz", "Shahz"…
 const WAKE_WORD = /^(shaz|şaz|chaz|schaz|shahz|şahz|shas)(a|ı|ın|ım|da|dan|la|cım|s)?$/;
-// Words that may come before the name: "Hey, Shaz", "Merhaba Shaz", "Tamam Shaz"
+// "Wake Up" two-word or merged STT variants (English & Turkish phonetic spellings)
+const WAKE_UP_FIRST = new Set(['wake', 'veyk', 'weyk', 'veik', 'weik']);
+const WAKE_UP_SECOND = new Set(['up', 'ap']);
+const WAKE_UP_MERGED = new Set(['wakeup', 'veykap', 'weykap']);
+// Optional polite words before "Wake Up Shaz"
 const WAKE_FILLERS = new Set(['hey', 'heyy', 'hei', 'hay', 'ey', 'hi', 'hello', 'merhaba', 'selam', 'alo', 'ok', 'okay', 'tamam', 'oke']);
 const wordKey = (w: string) => w.toLocaleLowerCase('tr-TR').replace(/[^a-zçğıöşü]/g, '');
 
+function matchWakeAt(keys: string[], i: number): number {
+  if (i + 2 < keys.length && WAKE_UP_FIRST.has(keys[i]) && WAKE_UP_SECOND.has(keys[i + 1]) && WAKE_WORD.test(keys[i + 2])) {
+    return i + 3;
+  }
+  if (i + 1 < keys.length && WAKE_UP_MERGED.has(keys[i]) && WAKE_WORD.test(keys[i + 1])) {
+    return i + 2;
+  }
+  return -1;
+}
+
 function stripWakeWord(text: string, anywhere = false): { woke: boolean; rest: string } {
   const t = text.trim();
-  const words = t.split(/\s+/);
-  for (let i = 0; i < (anywhere ? words.length : Math.min(words.length, 3)); i++) {
-    if (!WAKE_WORD.test(wordKey(words[i]))) continue;
-    if (!anywhere && !words.slice(0, i).every(w => WAKE_FILLERS.has(wordKey(w)))) break;
-    const rest = words.slice(i + 1).join(' ').replace(/^[\s,.!?;:]+/, '').trim();
+  if (!t) return { woke: false, rest: '' };
+  const rawWords = t.split(/\s+/);
+  const keys = rawWords.map(wordKey);
+  const limit = anywhere ? rawWords.length : Math.min(rawWords.length, 4);
+  for (let i = 0; i < limit; i++) {
+    const endIdx = matchWakeAt(keys, i);
+    if (endIdx === -1) continue;
+    if (!anywhere && !keys.slice(0, i).every(k => WAKE_FILLERS.has(k))) break;
+    const rest = rawWords.slice(endIdx).join(' ').replace(/^[\s,.!?;:]+/, '').trim();
     return { woke: true, rest };
   }
   return { woke: false, rest: t };
@@ -276,7 +293,7 @@ export type RoutineActionType = 'app' | 'url' | 'search' | 'youtube' | 'media' |
 export interface RoutineAction { type: RoutineActionType; value: string }
 export interface Routine {
   id: string;
-  /** What the user says. Empty = just "Hey Shaz" on its own. */
+  /** What the user says. Empty = just "Wake Up Shaz" on its own. */
   trigger: string;
   reply: string;
   actions: RoutineAction[];
@@ -292,7 +309,7 @@ export function findRoutine(routines: Routine[], request: string, wakeWordOnly: 
     if (r.enabled === false) continue;
     const trig = normalizePhrase(r.trigger || '');
     if (!trig) {
-      // "" means "just Hey Shaz"; a phrase command with nothing typed yet never matches
+      // "" means "just Wake Up Shaz"; a phrase command with nothing typed yet never matches
       if (wakeWordOnly && !r.trigger) return r;
       continue;
     }
@@ -314,6 +331,7 @@ async function runRoutineAction(a: RoutineAction): Promise<string> {
 
 const STOP_PHRASES = new Set([
   'dur', 'durdur', 'sus', 'yeter', 'iptal', 'kes', 'sessiz ol', 'tamam dur', 'tamam sus', 'tamam yeter', 'vazgeç',
+  'shaz dur', 'shaz durdur', 'shaz sus', 'shaz iptal', 'shaz stop', 'shaz cancel',
   'stop', 'cancel', 'be quiet', 'quiet', 'shut up', 'never mind', 'nevermind',
 ]);
 
@@ -366,7 +384,7 @@ export function useShaz(apiKey: string, language: ShazLanguage = 'tr-TR', routin
   const [geminiVoice, setGeminiVoiceState] = useState<string>(() => readPref<string>('shaz_gemini_voice', 'Charon'));
   const [edgeVoice, setEdgeVoiceState] = useState<string>(() => readPref<string>('shaz_edge_voice', 'tr-TR-AhmetNeural'));
   const [isAlwaysListening, setIsAlwaysListening] = useState<boolean>(() => {
-    // "Hey Shaz" is on by default from this version; the toolbar button still turns it off
+    // "Wake Up Shaz" is on by default; the toolbar button still turns it off
     if (!localStorage.getItem('shaz_wake_v2')) {
       localStorage.setItem('shaz_wake_v2', '1');
       localStorage.setItem('shaz_always_listening', 'true');
@@ -387,6 +405,7 @@ export function useShaz(apiKey: string, language: ShazLanguage = 'tr-TR', routin
   live.current = { apiKey, language, isMuted, isAlwaysListening, voicePitch, voiceRate, voiceEngine, geminiVoice, edgeVoice, routines, uiTools, options };
 
   const statusRef = useRef<ShazStatus>('idle');
+  const errorKindRef = useRef<ShazErrorKind | null>(null);
   const sessionRef = useRef(0);
   const recorderRef = useRef<MicRecorder | null>(null);
   const playbackRef = useRef<Playback | null>(null);
@@ -412,13 +431,14 @@ export function useShaz(apiKey: string, language: ShazLanguage = 'tr-TR', routin
   }, []);
 
   const showError = useCallback((kind: ShazErrorKind, message: string) => {
+    errorKindRef.current = kind;
     setErrorKind(kind);
     setErrorMessage(message);
     updateStatus('error');
     playShazSound('error');
   }, [updateStatus]);
 
-  const clearError = useCallback(() => { setErrorMessage(''); setErrorKind(null); }, []);
+  const clearError = useCallback(() => { errorKindRef.current = null; setErrorMessage(''); setErrorKind(null); }, []);
 
   const focusAppWindow = useCallback(() => { ipc()?.send('show-and-focus-window'); }, []);
 
@@ -717,9 +737,8 @@ export function useShaz(apiKey: string, language: ShazLanguage = 'tr-TR', routin
   };
 
   /**
-   * Background loop: a yes/no question ("did someone clearly say Shaz?") instead of free
-   * transcription. Asking for a transcript with a hint about the name made the model hear
-   * "Hey Shaz" in noise; without the hint it missed real ones. Returns '' when not woken.
+   * Background loop: strictly checks for the full wake phrase "Wake Up Shaz"
+   * (never bare "Shaz" or random noise). Returns '' when not woken.
    */
   const detectWake = async (wavBase64: string, signal: AbortSignal): Promise<string> => {
     const res = await generate({
@@ -728,13 +747,13 @@ export function useShaz(apiKey: string, language: ShazLanguage = 'tr-TR', routin
       json: true,
       signal,
       temperature: 0,
-      maxOutputTokens: 300,
+      maxOutputTokens: 250,
       deadlineMs: 15000,
-      system: 'You detect the wake word of a voice assistant named "Shaz". Decide whether a person in this recording clearly and deliberately says the name Shaz, for example "Hey Shaz", "Shaz", "Merhaba Shaz", "Shaz, müziği aç" (in Turkish it is pronounced and may be written as "Şaz"). Answer false for noise, music, TV, videos, typing, unclear speech, or speech without that name. If you are not sure, answer false. Respond only with JSON: {"wake": boolean, "transcript": "the exact words spoken in their language, with the name written as Shaz, or empty"}.',
+      system: 'You are a strict wake-phrase detector. The ONLY wake phrase is "Wake Up Shaz" (three words: "wake up" followed by "shaz" / "şaz"). Do NOT wake on "Shaz" alone, "Hey Shaz", "Merhaba Shaz", or any partial match. Return wake=true ONLY if a human speaker clearly and deliberately says "Wake Up Shaz". Return wake=false for background noise, music, TV/video dialogue, typing, coughing, unclear speech, or speech without "Wake Up Shaz". If you have any doubt, return wake=false. Never invent or insert "Wake Up Shaz" if it was not clearly spoken. Respond only with JSON: {"wake": boolean, "transcript": "the exact words spoken in their language, or empty if wake is false"}.',
       contents: [{
         role: 'user',
         parts: [
-          { text: 'Recording:' },
+          { text: 'Check whether the speaker clearly says "Wake Up Shaz" in this recording:' },
           { inline_data: { mime_type: 'audio/wav', data: wavBase64 } },
         ],
       }],
@@ -744,7 +763,7 @@ export function useShaz(apiKey: string, language: ShazLanguage = 'tr-TR', routin
       const data = JSON.parse(raw);
       if (data?.wake !== true) return '';
       const heard = cleanTranscript(String(data.transcript || ''));
-      // The model's yes must also show the name in what it heard
+      // The model's yes must also contain the full "Wake Up Shaz" phrase
       return stripWakeWord(heard, true).woke ? heard : '';
     } catch {
       return '';
@@ -754,7 +773,7 @@ export function useShaz(apiKey: string, language: ShazLanguage = 'tr-TR', routin
   /**
    * active   – the user tapped or pressed Alt+Space: chime, "Listening…", no wake word needed
    * followup – right after Shaz answered (hands-free mode): no chime, no wake word, short wait
-   * passive  – background wake-word loop: silent, status stays idle, only "Shaz …" is answered
+   * passive  – background wake-word loop: silent, status stays idle, only "Wake Up Shaz …" is answered
    */
   const startListening = useCallback(async (mode: ListenMode = 'active') => {
     const p = live.current;
@@ -790,17 +809,21 @@ export function useShaz(apiKey: string, language: ShazLanguage = 'tr-TR', routin
     try {
       result = await recorder.record({
         onLevel: (l) => { if (!passive && session === sessionRef.current) setAudioLevel(l); },
-        endSilenceMs: passive ? 900 : 1300,
-        noSpeechTimeoutMs: passive ? 30000 : mode === 'followup' ? 6000 : 8000,
+        endSilenceMs: passive ? 850 : mode === 'followup' ? 1100 : 1300,
+        noSpeechTimeoutMs: passive ? 30000 : mode === 'followup' ? 5000 : 8000,
         maxDurationMs: passive ? 9000 : 25000,
-        // In the background only clear, deliberate speech wakes Shaz
-        ...(passive ? { minLevel: 0.016, startAfterMs: 160, minSpeechMs: 350 } : {}),
+        // "Wake Up Shaz" is a multi-word phrase; ignore brief clicks, coughs, and ambient hum
+        ...(passive
+          ? { minLevel: 0.020, startAfterMs: 180, minSpeechMs: 520 }
+          : mode === 'followup'
+            ? { minLevel: 0.018, startAfterMs: 160, minSpeechMs: 360 }
+            : {}),
       });
     } catch (e: any) {
       if (session !== sessionRef.current) return;
       const denied = e?.name === 'NotAllowedError' || e?.name === 'SecurityError';
-      const missing = e?.name === 'NotFoundError' || e?.name === 'OverconstrainedError';
-      if (passive && !denied) { backToWakeLoop(5000); return; } // e.g. mic briefly busy
+      const missing = e?.name === 'NotFoundError' || e?.name === 'OverconstrainedError' || e?.name === 'DevicesNotFoundError';
+      if ((passive || mode === 'followup') && !denied) { backToWakeLoop(4000); return; } // e.g. mic briefly busy/switching
       showError('mic', denied
         ? (tr ? 'Mikrofon izni verilmedi. Windows Ayarlar › Gizlilik › Mikrofon’dan izin verin.' : 'Microphone access was denied.')
         : missing
@@ -841,7 +864,7 @@ export function useShaz(apiKey: string, language: ShazLanguage = 'tr-TR', routin
       passiveFailures.current = 0;
     } catch (e) {
       if (session !== sessionRef.current) return;
-      if (passive && !(e instanceof GeminiError && (e.kind === 'auth' || e.kind === 'region'))) {
+      if ((passive || mode === 'followup') && !(e instanceof GeminiError && (e.kind === 'auth' || e.kind === 'region'))) {
         // Quiet retry with back-off instead of an error toast every few seconds
         passiveFailures.current += 1;
         backToWakeLoop(Math.min(60000, 3000 * passiveFailures.current));
@@ -871,11 +894,11 @@ export function useShaz(apiKey: string, language: ShazLanguage = 'tr-TR', routin
       return;
     }
 
-    // In the background the name may also come mid-sentence ("Tamam o zaman Shaz, ...")
+    // In the background the phrase may also appear inside a sentence ("Tamam, wake up Shaz ...")
     const { woke, rest } = stripWakeWord(text, passive);
     if (passive) {
       if (!woke) { backToWakeLoop(); return; }
-      // "Hey Shaz": bring Shaz up even if its window was closed to the tray
+      // "Wake Up Shaz": bring Shaz up even if its window was closed to the tray
       focusAppWindow();
       playShazSound('wake');
     }
@@ -998,6 +1021,38 @@ export function useShaz(apiKey: string, language: ShazLanguage = 'tr-TR', routin
     }, 800);
     return () => clearTimeout(t);
   }, [apiKey, isAlwaysListening, isMuted]);
+
+  // Recover automatically when an audio device is reconnected or internet returns
+  useEffect(() => {
+    const onDeviceChange = () => {
+      if (statusRef.current === 'error' && errorKindRef.current === 'mic') {
+        clearError();
+        updateStatus('idle');
+        if (live.current.isAlwaysListening && !live.current.isMuted && live.current.apiKey.trim()) {
+          setTimeout(() => {
+            if (statusRef.current === 'idle' && !recorderRef.current) startListeningRef.current('passive');
+          }, 500);
+        }
+      }
+    };
+    const onOnline = () => {
+      if (statusRef.current === 'error' && (errorKindRef.current === 'network' || errorKindRef.current === 'timeout')) {
+        clearError();
+        updateStatus('idle');
+        if (live.current.isAlwaysListening && !live.current.isMuted && live.current.apiKey.trim()) {
+          setTimeout(() => {
+            if (statusRef.current === 'idle' && !recorderRef.current) startListeningRef.current('passive');
+          }, 500);
+        }
+      }
+    };
+    navigator.mediaDevices?.addEventListener?.('devicechange', onDeviceChange);
+    window.addEventListener('online', onOnline);
+    return () => {
+      navigator.mediaDevices?.removeEventListener?.('devicechange', onDeviceChange);
+      window.removeEventListener('online', onOnline);
+    };
+  }, [clearError, updateStatus]);
 
   // Keep the visible chat for the whole session, like the model's memory
   useEffect(() => { writeSession('shaz_conversation', conversation.slice(-400)); }, [conversation]);

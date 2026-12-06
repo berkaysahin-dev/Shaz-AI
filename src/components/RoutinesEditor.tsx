@@ -102,7 +102,7 @@ export function RoutinesEditor({ routines, onChange, onTry, language }: Props) {
                   aria-checked={wakeOnly}
                   className={wakeOnly ? 'selected' : ''}
                   onClick={() => update(r.id, { trigger: '' })}
-                >{t('Sadece “Hey Shaz”', 'Just “Hey Shaz”')}</button>
+                >{t('Sadece “Wake Up Shaz”', 'Just “Wake Up Shaz”')}</button>
                 <button
                   role="radio"
                   aria-checked={!wakeOnly}

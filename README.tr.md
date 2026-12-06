@@ -45,18 +45,18 @@
 ### 5. Sistem İzleme ve Masaüstü Kontrolü
 - **CPU ve RAM Halka Göstergeleri:** Kenar çubuğunda canlı CPU yükü ve bellek kullanımı.
 - **Araç Çağırma:** Uygulama ve klasör açma, Google / YouTube / Haritalar araması, medya ve ses kontrolü, not ve hatırlatıcı yönetimi, dosya arama, ekran ve kamera analizi, bilgisayarı kilitleme.
-- **Özel Sesli Komutlar:** Ayarlar'dan cümlelere özel yanıt ve eylem tanımlama (`"Hey Shaz"` varsayılan komutuyla birlikte gelir).
+- **Özel Sesli Komutlar:** Ayarlar'dan cümlelere özel yanıt ve eylem tanımlama (`"Wake Up Shaz"` varsayılan komutuyla birlikte gelir).
 
 ### 6. Mini Menü, Tepsi Modu ve Uyandırma Kelimesi
 - **Masaüstü Mini Menü:** Durum, saat, ekran analizi, mikrofon ve konuş tuşlarını içeren, sürüklenebilir her zaman üstte kapsül.
-- **"Hey Shaz" ile Uyandırma:** Pencere kapatıldığında Shaz sistem tepsisinde çalışmaya devam eder ve `"Hey Shaz"` dediğinizde açılır.
+- **"Wake Up Shaz" ile Uyandırma:** Pencere kapatıldığında Shaz sistem tepsisinde çalışmaya devam eder ve `"Wake Up Shaz"` dediğinizde açılır.
 - **Windows ile Başlatma:** Oturum açılışında arka planda başlatma (Ayarlar veya tepsi menüsünden yönetilebilir).
 - **Mobil Uzaktan Erişim (LAN):** Aynı Wi-Fi ağındaki telefondan QR kod ile bağlanıp durum takibi ve komut gönderimi.
 
 ### 7. Uygulama İçi YouTube Oynatıcı
 - **Shaz'ın içinde oynar:** "Avengers fragmanını aç" ya da "lo-fi müzik aç" dediğinizde YouTube'da arar ve ilk sonucu sürüklenebilir, yüzen bir cam pencerede oynatır; tarayıcı açılmaz.
 - **Sesle kontrol:** Duraklat, devam ettir, sessize al, sonraki / önceki video ve kapat. "Diğer videolar" şeridinde öteki sonuçlar görünür.
-- **Akıllı ses kısma:** Shaz dinlerken veya konuşurken video kısılır; videonun sesini komut sanmamak için Shaz bu sırada "Hey Shaz" bekler.
+- **Akıllı ses kısma:** Shaz dinlerken veya konuşurken video kısılır; videonun sesini komut sanmamak için Shaz bu sırada "Wake Up Shaz" bekler.
 
 ### 8. Günün Haberleri ve Kaynak Karşılaştırması
 - **Türk kaynakları:** BBC Türkçe, Anadolu Ajansı, TRT Haber, NTV, Habertürk, Sözcü, Cumhuriyet, DW Türkçe ve Euronews başlıkları.

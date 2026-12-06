@@ -45,18 +45,18 @@
 ### 5. System Telemetry & Desktop Controls
 - **CPU & RAM Ring Gauges:** Live CPU load and memory usage rings in the sidebar.
 - **Tool Calling:** Launch installed apps, open websites, search Google / YouTube / Maps, control media and volume, manage notes and reminders, search files, lock the PC, and analyze the screen or camera.
-- **Custom Voice Commands:** Configure phrase-to-reply and action routines in Settings (ships with `"Hey Shaz"`).
+- **Custom Voice Commands:** Configure phrase-to-reply and action routines in Settings (ships with `"Wake Up Shaz"`).
 
 ### 6. Always Available: Mini Menu, Tray & Wake Word
 - **Desktop Mini Menu:** Draggable always-on-top capsule showing status, time, screen analysis, microphone, and talk controls.
-- **"Hey Shaz" Wake Word:** Closing the main window minimizes Shaz to the system tray while background wake listening stays active.
+- **"Wake Up Shaz" Wake Word:** Closing the main window minimizes Shaz to the system tray while background wake listening stays active.
 - **Start with Windows:** Optional background autostart at login (configurable in Settings or the tray menu).
 - **Mobile Remote (LAN):** Connect a phone on the same Wi-Fi network via QR code to view status and send commands.
 
 ### 7. In-App YouTube Player
 - **Plays inside Shaz:** "Play the Avengers trailer" or "put on some lo-fi" searches YouTube and plays the top result in a floating, draggable glass window, no browser needed.
 - **Voice control:** Pause, resume, mute, next / previous video and close by voice; the "More videos" strip shows the other results.
-- **Smart ducking:** The video turns down while Shaz listens or talks, and Shaz waits for "Hey Shaz" instead of mistaking the video's sound for a request.
+- **Smart ducking:** The video turns down while Shaz listens or talks, and Shaz waits for "Wake Up Shaz" instead of mistaking the video's sound for a request.
 
 ### 8. Daily News Briefing with Source Comparison
 - **Turkish outlets:** Headlines from BBC Türkçe, Anadolu Ajansı, TRT Haber, NTV, Habertürk, Sözcü, Cumhuriyet, DW Türkçe and Euronews.
