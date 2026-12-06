@@ -1,13 +1,45 @@
 import { useCallback, useEffect, useState } from 'react';
 
 /** Waits between attempts when the camera is missing or busy (it may still be starting up). */
-const RETRY_MS = [700, 1500, 3000, 5000, 8000];
+const RETRY_MS = [600, 1200, 2500, 5000, 8000];
 
 /** First attempt asks for HD; later ones accept whatever the camera offers. */
 const CONSTRAINTS: MediaStreamConstraints[] = [
   { video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } }, audio: false },
   { video: true, audio: false },
 ];
+
+const isPermErr = (e: any) => e?.name === 'NotAllowedError' || e?.name === 'SecurityError';
+
+async function openCameraCandidate(): Promise<MediaStream> {
+  let lastErr: any = null;
+  for (const c of CONSTRAINTS) {
+    try {
+      return await navigator.mediaDevices.getUserMedia(c);
+    } catch (e: any) {
+      lastErr = e;
+      if (isPermErr(e)) throw e;
+    }
+  }
+  // If default video failed (e.g. virtual or IR camera picked first), try each concrete camera
+  if (navigator.mediaDevices?.enumerateDevices) {
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      const cams = devices.filter(d => d.kind === 'videoinput' && d.deviceId);
+      for (const cam of cams) {
+        try {
+          return await navigator.mediaDevices.getUserMedia({ video: { deviceId: { exact: cam.deviceId } }, audio: false });
+        } catch (e: any) {
+          lastErr = e;
+          if (isPermErr(e)) throw e;
+        }
+      }
+    } catch (e: any) {
+      if (isPermErr(e)) throw e;
+    }
+  }
+  throw lastErr ?? new DOMException('No camera found', 'NotFoundError');
+}
 
 function describe(e: any, tr: boolean): string {
   const name = e?.name || '';
@@ -52,35 +84,33 @@ export function useCameraStream(active: boolean, tr = true) {
     const open = async () => {
       if (cancelled || opened) return;
       if (timer) { clearTimeout(timer); timer = null; }
-      let lastErr: any = null;
-      for (const c of CONSTRAINTS) {
-        try {
-          const s = await navigator.mediaDevices.getUserMedia(c);
-          if (cancelled) { s.getTracks().forEach(t => t.stop()); return; }
-          opened = s;
-          tries = 0;
-          setError('');
-          setErrorObj(null);
-          setStream(s);
-          // Camera unplugged or switched off: drop the stream and look for it again
-          s.getVideoTracks().forEach(t => t.addEventListener('ended', () => {
-            if (cancelled || opened !== s) return;
-            opened = null;
-            setStream(null);
-            schedule();
-          }));
-          return;
-        } catch (e: any) {
-          lastErr = e;
-          // Permission problems do not change with other constraints
-          if (e?.name === 'NotAllowedError' || e?.name === 'SecurityError') break;
+      try {
+        const s = await openCameraCandidate();
+        if (cancelled) { s.getTracks().forEach(t => t.stop()); return; }
+        opened = s;
+        tries = 0;
+        setError('');
+        setErrorObj(null);
+        setStream(s);
+        // Camera unplugged or switched off: drop the stream and look for it again
+        s.getVideoTracks().forEach(t => t.addEventListener('ended', () => {
+          if (cancelled || opened !== s) return;
+          opened = null;
+          setStream(null);
+          schedule();
+        }));
+        return;
+      } catch (lastErr: any) {
+        if (cancelled) return;
+        console.warn('[Camera] open failed', lastErr?.name, lastErr?.message);
+        const perm = isPermErr(lastErr);
+        // Wait through the first quick warmup retry before flashing "Camera not found"
+        if (perm || tries >= 1) {
+          setErrorObj(lastErr);
+          setError(describe(lastErr, tr));
         }
+        if (!perm) schedule();
       }
-      if (cancelled) return;
-      console.warn('[Camera] open failed', lastErr?.name, lastErr?.message);
-      setErrorObj(lastErr);
-      setError(describe(lastErr, tr));
-      if (lastErr?.name !== 'NotAllowedError' && lastErr?.name !== 'SecurityError') schedule();
     };
 
     const schedule = () => {

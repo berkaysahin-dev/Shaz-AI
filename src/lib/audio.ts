@@ -88,11 +88,62 @@ export interface RecorderOptions {
 
 const TARGET_RATE = 16000;
 
+const MIC_CONSTRAINTS: MediaStreamConstraints[] = [
+  { audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } },
+  { audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } },
+  { audio: true },
+];
+
+const isPermissionError = (e: any) => e?.name === 'NotAllowedError' || e?.name === 'SecurityError';
+
+async function tryMicPass(): Promise<MediaStream> {
+  let lastErr: any = null;
+  for (const c of MIC_CONSTRAINTS) {
+    try {
+      return await navigator.mediaDevices.getUserMedia(c);
+    } catch (e: any) {
+      lastErr = e;
+      if (isPermissionError(e)) throw e;
+    }
+  }
+  // Default endpoint can fail on Bluetooth/virtual audio switches; try every available input device
+  if (navigator.mediaDevices?.enumerateDevices) {
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      const inputs = devices
+        .filter(d => d.kind === 'audioinput' && d.deviceId && d.deviceId !== 'default' && d.deviceId !== 'communications');
+      for (const d of inputs) {
+        try {
+          return await navigator.mediaDevices.getUserMedia({ audio: { deviceId: { exact: d.deviceId } } });
+        } catch (e: any) {
+          lastErr = e;
+          if (isPermissionError(e)) throw e;
+        }
+      }
+    } catch (e: any) {
+      if (isPermissionError(e)) throw e;
+    }
+  }
+  throw lastErr ?? new DOMException('No microphone found', 'NotFoundError');
+}
+
+async function openMicStream(): Promise<MediaStream> {
+  try {
+    return await tryMicPass();
+  } catch (e: any) {
+    if (isPermissionError(e)) throw e;
+    // Brief pause for Bluetooth HFP / Windows audio service settling after sleep or device switch
+    await new Promise(r => setTimeout(r, 450));
+    return await tryMicPass();
+  }
+}
+
 export class MicRecorder {
   private stream: MediaStream | null = null;
   private source: MediaStreamAudioSourceNode | null = null;
   private processor: ScriptProcessorNode | null = null;
   private sink: GainNode | null = null;
+  private watchdog: ReturnType<typeof setInterval> | null = null;
   private chunks: Float32Array[] = [];
   private preRoll: Float32Array[] = [];
   private finished = false;
@@ -107,14 +158,7 @@ export class MicRecorder {
     const startAfterMs = opts.startAfterMs ?? 120;
     const minSpeechMs = opts.minSpeechMs ?? 250;
 
-    this.stream = await navigator.mediaDevices.getUserMedia({
-      audio: {
-        channelCount: 1,
-        echoCancellation: true,
-        noiseSuppression: true,
-        autoGainControl: true,
-      },
-    });
+    this.stream = await openMicStream();
     if (this.finished) {
       // Cancelled while the permission prompt / device was opening
       this.stream.getTracks().forEach(t => t.stop());
@@ -125,17 +169,19 @@ export class MicRecorder {
     await ctx.resume().catch(() => {});
     const rate = ctx.sampleRate;
     this.source = ctx.createMediaStreamSource(this.stream);
-    this.processor = ctx.createScriptProcessor(2048, 1, 1);
+    const proc = ctx.createScriptProcessor(2048, 1, 1);
+    this.processor = proc;
     // ScriptProcessor only runs while connected to the destination; keep it silent.
     this.sink = ctx.createGain();
     this.sink.gain.value = 0;
-    this.source.connect(this.processor);
-    this.processor.connect(this.sink);
+    this.source.connect(proc);
+    proc.connect(this.sink);
     this.sink.connect(ctx.destination);
 
     const frameMs = (2048 / rate) * 1000;
     const preRollFrames = Math.ceil(400 / frameMs);
     let elapsed = 0;
+    let lastAudioAt = Date.now();
     let noiseFloor = 0.004;
     let calibrated = 0;
     let speaking = false;
@@ -145,8 +191,25 @@ export class MicRecorder {
 
     return new Promise<RecordingEnd>((resolve) => {
       this.resolveEnd = resolve;
-      this.processor!.onaudioprocess = (ev) => {
+
+      const onTrackEnded = () => {
+        if (!this.finished) this.finish({ reason: 'no-speech' });
+      };
+      this.stream?.getAudioTracks().forEach(t => t.addEventListener('ended', onTrackEnded));
+
+      // Guard against dead audio streams (e.g., headset disconnected mid-listen)
+      this.watchdog = setInterval(() => {
         if (this.finished) return;
+        const tracks = this.stream?.getAudioTracks() || [];
+        const liveTrack = tracks.some(t => t.readyState === 'live');
+        if (!liveTrack || Date.now() - lastAudioAt > 4000) {
+          this.finish({ reason: 'no-speech' });
+        }
+      }, 1000);
+
+      proc.onaudioprocess = (ev) => {
+        if (this.finished) return;
+        lastAudioAt = Date.now();
         const frame = new Float32Array(ev.inputBuffer.getChannelData(0));
         let sum = 0;
         for (let i = 0; i < frame.length; i++) sum += frame[i] * frame[i];
@@ -156,7 +219,8 @@ export class MicRecorder {
 
         // Learn the room's noise level during the first ~250 ms, then keep adapting slowly
         if (calibrated < 250) {
-          noiseFloor = calibrated === 0 ? rms : noiseFloor * 0.7 + rms * 0.3;
+          const sample = Math.min(rms, 0.04);
+          noiseFloor = calibrated === 0 ? sample : noiseFloor * 0.7 + sample * 0.3;
           calibrated += frameMs;
         } else if (!speaking) {
           noiseFloor = noiseFloor * 0.97 + Math.min(rms, noiseFloor * 2) * 0.03;
@@ -168,7 +232,7 @@ export class MicRecorder {
           this.preRoll.push(frame);
           if (this.preRoll.length > preRollFrames) this.preRoll.shift();
           loudRun = loud ? loudRun + frameMs : 0;
-          // ~120 ms of sustained sound counts as speech, so clicks don't trigger it
+          // Sustained sound counts as speech, so clicks don't trigger it
           if (loudRun >= startAfterMs) {
             speaking = true;
             this.chunks.push(...this.preRoll);
@@ -213,7 +277,8 @@ export class MicRecorder {
   private finish(result: RecordingEnd) {
     if (this.finished) return;
     this.finished = true;
-    try { if (this.processor) this.processor.onaudioprocess = null; } catch { /* ignore */ }
+    if (this.watchdog) { clearInterval(this.watchdog); this.watchdog = null; }
+    try { if (this.processor && 'onaudioprocess' in this.processor) this.processor.onaudioprocess = null; } catch { /* ignore */ }
     try { this.source?.disconnect(); } catch { /* ignore */ }
     try { this.processor?.disconnect(); } catch { /* ignore */ }
     try { this.sink?.disconnect(); } catch { /* ignore */ }

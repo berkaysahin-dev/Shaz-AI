@@ -37,28 +37,35 @@ let modelCache: { key: string; names: string[] } | null = null;
 
 async function listModels(apiKey: string): Promise<string[]> {
   if (modelCache?.key === apiKey) return modelCache.names;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), GEMINI_CONFIG.DISCOVERY_TIMEOUT_MS);
-  try {
-    const res = await fetch(`${API}/models?pageSize=200`, {
-      headers: { 'x-goog-api-key': apiKey },
-      signal: controller.signal,
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw toGeminiError(res.status, data?.error);
-    const names: string[] = (data.models || [])
-      .filter((m: any) => (m.supportedGenerationMethods || []).includes('generateContent'))
-      .map((m: any) => String(m.name).replace(/^models\//, ''));
-    modelCache = { key: apiKey, names };
-    return names;
-  } catch (e) {
-    // Auth problems are worth surfacing right away; anything else falls back to defaults
-    if (e instanceof GeminiError && (e.kind === 'auth' || e.kind === 'region')) throw e;
-    console.warn('[Gemini] model discovery failed, using defaults', e);
-    return [];
-  } finally {
-    clearTimeout(timer);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), GEMINI_CONFIG.DISCOVERY_TIMEOUT_MS);
+    try {
+      const res = await fetch(`${API}/models?pageSize=200`, {
+        headers: { 'x-goog-api-key': apiKey },
+        signal: controller.signal,
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw toGeminiError(res.status, data?.error);
+      const names: string[] = (data.models || [])
+        .filter((m: any) => (m.supportedGenerationMethods || []).includes('generateContent'))
+        .map((m: any) => String(m.name).replace(/^models\//, ''));
+      modelCache = { key: apiKey, names };
+      return names;
+    } catch (e) {
+      // Auth problems are worth surfacing right away; transient network glitches retry once
+      if (e instanceof GeminiError && (e.kind === 'auth' || e.kind === 'region')) throw e;
+      if (attempt === 0) {
+        await new Promise(r => setTimeout(r, 350));
+        continue;
+      }
+      console.warn('[Gemini] model discovery failed, using defaults', e);
+      return [];
+    } finally {
+      clearTimeout(timer);
+    }
   }
+  return [];
 }
 
 const EXCLUDE = /(tts|image|live|native-audio|embedding|computer-use|robotics|learnlm|gemma|aqa|veo|imagen|lyria|thinking-exp|deep-research|customtools)/i;
@@ -228,8 +235,12 @@ export async function generate(opts: GenerateOptions): Promise<GenerateResult> {
         if (e?.name === 'AbortError') {
           lastError = new GeminiError('timeout', 'Gemini zamanında yanıt vermedi. İnternet bağlantınızı kontrol edin.');
         } else {
-          // fetch() rejects only when the request never reached Google
-          throw new GeminiError('network', 'İnternete bağlanılamadı. Bağlantınızı kontrol edin.');
+          // Transient socket/Wi-Fi hiccup: retry before reporting a connection failure
+          lastError = new GeminiError('network', 'İnternete bağlanılamadı. Bağlantınızı kontrol edin.');
+        }
+        if (attempt === 0 && deadline - Date.now() > 2500) {
+          await new Promise(r => setTimeout(r, 350));
+          continue;
         }
         break;
       } finally {

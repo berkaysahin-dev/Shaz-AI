@@ -11,12 +11,12 @@ export const GEMINI_CONFIG = {
     'gemini-2.5-flash-preview-tts',
   ],
   // One request may take this long before the next model is tried...
-  REQUEST_TIMEOUT_MS: 12000,
+  REQUEST_TIMEOUT_MS: 15000,
   // ...but the whole answer must arrive within this, so "Thinking…" never hangs.
-  TOTAL_DEADLINE_MS: 25000,
+  TOTAL_DEADLINE_MS: 30000,
   TTS_TIMEOUT_MS: 15000,
-  DISCOVERY_TIMEOUT_MS: 4000,
+  DISCOVERY_TIMEOUT_MS: 5000,
   // Messages of context sent with every request: the whole conversation since Shaz was
   // opened (kept until it quits), capped only as a safety net for very long sessions
-  HISTORY_TURNS: 400,
+  HISTORY_TURNS: 80,
 };
