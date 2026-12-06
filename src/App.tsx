@@ -885,6 +885,7 @@ export function App() {
   const gestures = useHandGestures({
     enabled: gesturesOn,
     stream: camera.stream,
+    direct: mirrorMode,
     tr: isTr,
     onGesture: handleGesture,
     onClick: handleHandClick,
@@ -1260,7 +1261,6 @@ export function App() {
             {/* Status capsule — fixed-height slot keeps the orb from shifting between states */}
             <div className="capsule-slot">
               <motion.div
-                layout
                 className={`status-capsule ${status}`}
                 onClick={handleOrbClick}
                 transition={layoutSpring}
@@ -1269,24 +1269,22 @@ export function App() {
                 role="button"
                 aria-live="polite"
               >
-                <motion.div layout="position" className="capsule-lead">{renderCapsuleLead()}</motion.div>
-                <AnimatePresence mode="popLayout" initial={false}>
+                <div className="capsule-lead">{renderCapsuleLead()}</div>
+                <AnimatePresence mode="wait" initial={false}>
                   <motion.div
                     key={status}
-                    layout="position"
                     className="capsule-text"
-                    initial={{ opacity: 0, filter: 'blur(4px)' }}
+                    initial={{ opacity: 0, filter: 'blur(3px)' }}
                     animate={{ opacity: 1, filter: 'blur(0px)' }}
-                    exit={{ opacity: 0, filter: 'blur(4px)' }}
-                    transition={{ duration: 0.18 }}
+                    exit={{ opacity: 0, filter: 'blur(3px)' }}
+                    transition={{ duration: 0.16 }}
                   >
                     {renderCapsuleText()}
                   </motion.div>
                 </AnimatePresence>
-                {status === 'idle' && <motion.span layout="position" className="kbd">Alt + Space</motion.span>}
+                {status === 'idle' && <span className="kbd">Alt + Space</span>}
                 {isActive && (
                   <motion.button
-                    layout="position"
                     className="capsule-stop"
                     onClick={(e) => { e.stopPropagation(); stopVoiceChat(); }}
                     title={t('Durdur (Esc)', 'Stop (Esc)')}

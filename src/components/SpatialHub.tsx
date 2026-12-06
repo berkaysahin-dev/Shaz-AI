@@ -334,7 +334,7 @@ export function GestureDock({
         : hand.twoHands
           ? t('2 El · Yakınlaştır', '2 Hands · Zoom')
           : hand.visible
-            ? (hand.pressed ? t('Tıklandı', 'Pinched') : t('Hazır · ✌️ Menü', 'Ready · ✌️ Menu'))
+            ? (hand.pressed ? t('Tıklandı', 'Pinched') : t('Hazır · 2 Parmak Menü', 'Ready · 2-Finger Menu'))
             : t('Elinizi gösterin', 'Show your hand');
 
   return (
@@ -378,7 +378,7 @@ export function GestureDock({
               <button
                 className={`gd-btn ${wheelOpen ? 'on' : ''}`}
                 onClick={onToggleWheel}
-                title={t('Hızlı Menü (✌️)', 'Quick Ring (✌️)')}
+                title={t('Hızlı Menü (2 Parmak)', 'Quick Ring (2 Fingers)')}
                 aria-label={t('Hızlı Menü', 'Quick Ring')}
               >
                 <Glyph.wheel />
