@@ -19,14 +19,14 @@ export function getAudioContext(): AudioContext {
   return sharedCtx;
 }
 
-// Build a tiny stereo impulse response once for subtle studio air around UI chimes.
+// Build a tiny stereo impulse response once for subtle warm room depth.
 function createRoomImpulse(ctx: AudioContext): AudioBuffer {
-  const len = Math.floor(ctx.sampleRate * 0.19);
+  const len = Math.floor(ctx.sampleRate * 0.14);
   const buf = ctx.createBuffer(2, len, ctx.sampleRate);
   for (let ch = 0; ch < 2; ch++) {
     const data = buf.getChannelData(ch);
     for (let i = 0; i < len; i++) {
-      const env = Math.pow(1 - i / len, 2.8);
+      const env = Math.pow(1 - i / len, 3.4);
       data[i] = (Math.random() * 2 - 1) * env;
     }
   }
@@ -37,23 +37,24 @@ function getSoundBus(ctx: AudioContext): GainNode {
   if (soundBus && soundBus.ctx === ctx) return soundBus.input;
 
   const input = ctx.createGain();
+  // Warm hardware roll-off: removes harsh digital highs so chimes feel physical and restrained
   const lpf = ctx.createBiquadFilter();
   lpf.type = 'lowpass';
-  lpf.frequency.value = 5400;
-  lpf.Q.value = 0.65;
+  lpf.frequency.value = 2600;
+  lpf.Q.value = 0.55;
 
   const comp = ctx.createDynamicsCompressor();
-  comp.threshold.value = -14;
-  comp.knee.value = 12;
+  comp.threshold.value = -16;
+  comp.knee.value = 14;
   comp.ratio.value = 3;
-  comp.attack.value = 0.004;
+  comp.attack.value = 0.005;
   comp.release.value = 0.12;
 
   const dry = ctx.createGain();
-  dry.gain.value = 0.88;
+  dry.gain.value = 0.9;
 
   const wet = ctx.createGain();
-  wet.gain.value = 0.14;
+  wet.gain.value = 0.1;
 
   const conv = ctx.createConvolver();
   conv.buffer = createRoomImpulse(ctx);
@@ -70,31 +71,31 @@ function getSoundBus(ctx: AudioContext): GainNode {
   return input;
 }
 
-interface ChimeOptions {
+interface AcousticVoiceOptions {
   freq: number;
   start: number;
   dur: number;
   peak: number;
   pan?: number;
   endFreq?: number;
-  warmth?: number;
+  attack?: number;
+  overtone?: number;
 }
 
-// Acoustic glass-bell voice: pure fundamental + fast-decaying 2nd & subtle 3rd overtones
-function chime(ctx: AudioContext, bus: GainNode, opts: ChimeOptions) {
-  const { freq, start, dur, peak, pan = 0, endFreq, warmth = 0.18 } = opts;
+// Warm felt-glass acoustic voice: deep fundamental + ultra-gentle 2nd harmonic bloom
+function voice(ctx: AudioContext, bus: GainNode, opts: AcousticVoiceOptions) {
+  const { freq, start, dur, peak, pan = 0, endFreq, attack = 0.012, overtone = 0.09 } = opts;
 
   const out = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
   if (out) {
-    out.pan.setValueAtTime(Math.max(-0.6, Math.min(0.6, pan)), start);
+    out.pan.setValueAtTime(Math.max(-0.5, Math.min(0.5, pan)), start);
     out.connect(bus);
   }
   const dest: AudioNode = out ?? bus;
 
   const partials: [number, number, number][] = [
     [1, 1, dur],
-    [2, warmth, dur * 0.45],
-    [3, warmth * 0.25, dur * 0.22],
+    [2, overtone, dur * 0.38],
   ];
 
   for (const [mult, weight, pDur] of partials) {
@@ -104,11 +105,11 @@ function chime(ctx: AudioContext, bus: GainNode, opts: ChimeOptions) {
     osc.type = 'sine';
     osc.frequency.setValueAtTime(freq * mult, start);
     if (endFreq) {
-      osc.frequency.exponentialRampToValueAtTime(Math.max(40, endFreq * mult), start + Math.min(0.06, pDur * 0.5));
+      osc.frequency.exponentialRampToValueAtTime(Math.max(40, endFreq * mult), start + Math.min(dur, 0.045));
     }
     const amp = peak * weight;
     g.gain.setValueAtTime(0.0001, start);
-    g.gain.linearRampToValueAtTime(amp, start + 0.006);
+    g.gain.linearRampToValueAtTime(amp, start + attack);
     g.gain.exponentialRampToValueAtTime(0.0001, start + pDur);
     osc.connect(g);
     g.connect(dest);
@@ -126,49 +127,49 @@ export function playShazSound(type: ShazSoundType) {
 
     const ctx = getAudioContext();
     const bus = getSoundBus(ctx);
-    const t = ctx.currentTime + 0.008;
+    const t = ctx.currentTime + 0.006;
 
     switch (type) {
       case 'wake':
-        // Warm Dsus2 glass-bell bloom (D5 -> A5 -> E6)
-        chime(ctx, bus, { freq: 587.33, start: t, dur: 0.34, peak: 0.085, pan: -0.22, warmth: 0.2 });
-        chime(ctx, bus, { freq: 880.0, start: t + 0.048, dur: 0.36, peak: 0.08, pan: 0.0, warmth: 0.18 });
-        chime(ctx, bus, { freq: 1318.51, start: t + 0.096, dur: 0.44, peak: 0.065, pan: 0.24, warmth: 0.14 });
+        // Deep, calm hardware swell: warm D4 + A4 fifth with a subtle D5 breath
+        voice(ctx, bus, { freq: 293.66, start: t, dur: 0.28, peak: 0.068, pan: -0.18, attack: 0.016, overtone: 0.1 });
+        voice(ctx, bus, { freq: 440.0, start: t + 0.032, dur: 0.3, peak: 0.052, pan: 0.16, attack: 0.016, overtone: 0.08 });
+        voice(ctx, bus, { freq: 587.33, start: t + 0.07, dur: 0.34, peak: 0.03, pan: 0.0, attack: 0.02, overtone: 0.04 });
         break;
 
       case 'start':
-        // Crisp upward two-tone readiness cue (E5 -> A5)
-        chime(ctx, bus, { freq: 659.25, start: t, dur: 0.18, peak: 0.072, pan: -0.12, warmth: 0.16 });
-        chime(ctx, bus, { freq: 880.0, start: t + 0.042, dur: 0.24, peak: 0.075, pan: 0.12, warmth: 0.2 });
+        // Understated studio-glass listen cue (warm G4 + soft D5 whisper)
+        voice(ctx, bus, { freq: 392.0, start: t, dur: 0.15, peak: 0.055, pan: -0.1, attack: 0.01, overtone: 0.08 });
+        voice(ctx, bus, { freq: 587.33, start: t + 0.028, dur: 0.18, peak: 0.034, pan: 0.12, attack: 0.012, overtone: 0.05 });
         break;
 
       case 'stop':
-        // Soft descending settle (E5 -> B4)
-        chime(ctx, bus, { freq: 659.25, start: t, dur: 0.15, peak: 0.06, pan: 0.1, warmth: 0.12 });
-        chime(ctx, bus, { freq: 493.88, start: t + 0.044, dur: 0.22, peak: 0.062, pan: -0.1, warmth: 0.1 });
+        // Quiet felt settle (G4 -> D4)
+        voice(ctx, bus, { freq: 392.0, start: t, dur: 0.1, peak: 0.042, pan: 0.08, attack: 0.01, overtone: 0.05 });
+        voice(ctx, bus, { freq: 293.66, start: t + 0.036, dur: 0.16, peak: 0.045, pan: -0.08, attack: 0.012, overtone: 0.04 });
         break;
 
       case 'success':
-        // Bright major-ninth confirmation (A5 -> C#6 -> E6 whisper)
-        chime(ctx, bus, { freq: 880.0, start: t, dur: 0.22, peak: 0.065, pan: -0.14, warmth: 0.18 });
-        chime(ctx, bus, { freq: 1108.73, start: t + 0.048, dur: 0.28, peak: 0.07, pan: 0.14, warmth: 0.16 });
-        chime(ctx, bus, { freq: 1318.51, start: t + 0.092, dur: 0.3, peak: 0.032, pan: 0.22, warmth: 0.1 });
+        // Restrained, confident warm fifth resolution (A4 -> E5)
+        voice(ctx, bus, { freq: 440.0, start: t, dur: 0.14, peak: 0.045, pan: -0.1, attack: 0.01, overtone: 0.07 });
+        voice(ctx, bus, { freq: 659.25, start: t + 0.034, dur: 0.2, peak: 0.032, pan: 0.12, attack: 0.014, overtone: 0.05 });
         break;
 
       case 'process':
-        // Feather-light muted marimba pulse
-        chime(ctx, bus, { freq: 739.99, start: t, dur: 0.12, peak: 0.034, warmth: 0.1 });
+        // Feather-light muted pulse
+        voice(ctx, bus, { freq: 329.63, start: t, dur: 0.085, peak: 0.026, attack: 0.01, overtone: 0.04 });
         break;
 
       case 'tap':
-        // Tactile spatial glass click for air-pinch and gesture controls
-        chime(ctx, bus, { freq: 1120, endFreq: 760, start: t, dur: 0.055, peak: 0.055, warmth: 0.22 });
+        // Tactile physical Taptic-style detent (low body thump + tiny felt transient)
+        voice(ctx, bus, { freq: 185, endFreq: 72, start: t, dur: 0.034, peak: 0.065, attack: 0.002, overtone: 0 });
+        voice(ctx, bus, { freq: 880, start: t, dur: 0.018, peak: 0.018, attack: 0.002, overtone: 0 });
         break;
 
       case 'error':
-        // Calm, rounded low wooden-glass double pulse (D4 -> A3)
-        chime(ctx, bus, { freq: 293.66, start: t, dur: 0.16, peak: 0.075, pan: -0.08, warmth: 0.14 });
-        chime(ctx, bus, { freq: 220.0, start: t + 0.105, dur: 0.24, peak: 0.08, pan: 0.08, warmth: 0.12 });
+        // Calm, muted low double-thump (G3 -> E3)
+        voice(ctx, bus, { freq: 196.0, start: t, dur: 0.13, peak: 0.065, pan: -0.06, attack: 0.012, overtone: 0.08 });
+        voice(ctx, bus, { freq: 164.81, start: t + 0.095, dur: 0.19, peak: 0.068, pan: 0.06, attack: 0.012, overtone: 0.06 });
         break;
     }
   } catch (e) {
