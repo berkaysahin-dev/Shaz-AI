@@ -21,11 +21,20 @@ export interface HandState {
   open: boolean;
   /** Fingers closed right now (the pointer is "pressed") */
   pressed: boolean;
+  /** True while actively dragging with a pinched hand */
+  dragging: boolean;
+  /** True when two hands are tracked simultaneously (enables two-hand zoom) */
+  twoHands: boolean;
   /** How close thumb and index are, 0 (apart) .. 1 (touching): drives the cursor's press preview */
   pinch: number;
+  /** 0..1 progress while holding the peace sign to toggle the Quick Wheel */
+  peace: number;
 }
 
-const HIDDEN: HandState = { visible: false, x: 0.5, y: 0.5, open: false, pressed: false, pinch: 0 };
+const HIDDEN: HandState = {
+  visible: false, x: 0.5, y: 0.5, open: false, pressed: false,
+  dragging: false, twoHands: false, pinch: 0, peace: 0,
+};
 
 /** Tiny store so only the pointer re-renders on every camera frame, not the whole app. */
 export interface HandStore { get: () => HandState; subscribe: (fn: () => void) => () => void }
@@ -73,7 +82,7 @@ function loadLandmarker(): Promise<HandLandmarkerT> {
     const make = (delegate: 'GPU' | 'CPU') => HandLandmarker.createFromOptions(fileset, {
       baseOptions: modelAssetBuffer ? { modelAssetBuffer, delegate } : { modelAssetPath: modelUrl, delegate },
       runningMode: 'VIDEO',
-      numHands: 1,
+      numHands: 2,
       // Faces, chairs and shadows stay below these; a real hand side-on still passes
       minHandDetectionConfidence: 0.6,
       minHandPresenceConfidence: 0.6,
@@ -130,18 +139,22 @@ function readHand(lm: NormalizedLandmark[], world: Landmark[] | undefined, wasPi
   // Half out of the picture MediaPipe guesses the hidden fingers; never click from such a frame
   const inFrame = lm.every(p => p.x > 0.01 && p.x < 0.99 && p.y > 0.01 && p.y < 0.99);
   const fingers: [number, number][] = [[8, 6], [12, 10], [16, 14], [20, 18]];
-  const extended = fingers.filter(([tip, pip]) => dist(lm[tip], wrist) > dist(lm[pip], wrist) * 1.1).length;
+  const ext = fingers.map(([tip, pip]) => dist(lm[tip], wrist) > dist(lm[pip], wrist) * 1.1);
+  const extended = ext.filter(Boolean).length;
+  const curled = fingers.map(([tip, pip]) => dist(lm[tip], wrist) < dist(lm[pip], wrist) * 1.05);
   const ratio = world
     ? dist3(world[4], world[8]) / Math.max(1e-4, dist3(world[0], world[9]))
     : dist(lm[4], lm[8]) / size;
   const pinched = inFrame && pinchClosed(ratio, wasPinched);
   const pinch = Math.max(0, Math.min(1, (PINCH_PREVIEW - ratio) / (PINCH_PREVIEW - PINCH.press)));
+  // Two-finger peace pose (index + middle clearly up, ring + pinky curled, not pinched)
+  const peace = inFrame && !pinched && ext[0] && ext[1] && curled[2] && curled[3] && ratio >= PINCH.open;
   // Palm centre (wrist and the four knuckles) barely moves while pinching, so the pointer
   // stays on target. The camera image is mirrored on screen: flip x to match what the user sees.
   const palm = [lm[0], lm[5], lm[9], lm[13], lm[17]];
   const px = palm.reduce((s, p) => s + p.x, 0) / palm.length;
   const py = palm.reduce((s, p) => s + p.y, 0) / palm.length;
-  return { x: 1 - px, y: py, size, ratio, inFrame, open: extended >= 3 && !pinched, pinched, pinch };
+  return { x: 1 - px, y: py, size, ratio, inFrame, open: extended >= 3 && !pinched, peace, pinched, pinch };
 }
 
 export function useHandGestures(opts: {
@@ -151,6 +164,12 @@ export function useHandGestures(opts: {
   onGesture: (g: Gesture) => void;
   /** Called with a window position (0..1) when the user pinches */
   onClick: (x: number, y: number) => void;
+  /** Called while dragging with a pinched hand */
+  onDragStart?: (x: number, y: number) => void;
+  onDragMove?: (dx: number, dy: number, x: number, y: number) => void;
+  onDragEnd?: () => void;
+  /** Called when two hands spread apart / bring together (>1 zoom in, <1 zoom out) */
+  onZoom?: (factor: number) => void;
 }) {
   const { enabled, stream } = opts;
   const cb = useRef(opts);
@@ -163,12 +182,14 @@ export function useHandGestures(opts: {
   const setHand = store.set;
 
   useEffect(() => {
-    if (!enabled || !stream) { setReady(false); setHand(h => ({ ...h, visible: false, pressed: false, pinch: 0 })); return; }
+    if (!enabled || !stream) { setReady(false); setHand(h => ({ ...h, visible: false, pressed: false, dragging: false, twoHands: false, pinch: 0, peace: 0 })); return; }
     let stopped = false;
     let raf = 0;
     let lastDetect = 0;
     let lastSeen = 0;
     let pinched = false;
+    let prevPrimary: { x: number; y: number } | null = null;
+    let twoHandSpan: number | null = null;
     const tracker = new GestureTracker({ palm: false });
     const pointer = new HandPointer();
     const video = document.createElement('video');
@@ -178,37 +199,101 @@ export function useHandGestures(opts: {
 
     const log = (f: HandFrame) => { trace.push(f); if (trace.length > TRACE_MAX) trace.splice(0, trace.length - TRACE_MAX); };
 
+    const pickPrimary = (list: NormalizedLandmark[][]): number => {
+      if (list.length <= 1 || !prevPrimary) return 0;
+      let best = 0;
+      let bestD = Infinity;
+      for (let i = 0; i < list.length; i++) {
+        const cx = 1 - list[i][9].x;
+        const cy = list[i][9].y;
+        const d = Math.hypot(cx - prevPrimary.x, cy - prevPrimary.y);
+        if (d < bestD) { bestD = d; best = i; }
+      }
+      return best;
+    };
+
     const tick = (lmk: HandLandmarkerT) => {
       if (stopped) return;
       raf = requestAnimationFrame(() => tick(lmk));
       const now = performance.now();
-      if (now - lastDetect < 30 || video.readyState < 2) return;
+      if (now - lastDetect < 28 || video.readyState < 2) return;
       lastDetect = now;
       try {
         const res = lmk.detectForVideo(video, now);
-        let lm: NormalizedLandmark[] | undefined = res.landmarks?.[0];
-        if (lm && dist(lm[0], lm[9]) < MIN_HAND_SIZE) lm = undefined;
-        if (!lm) {
+        const validIndices: number[] = [];
+        for (let i = 0; i < (res.landmarks?.length || 0); i++) {
+          const cand = res.landmarks[i];
+          if (cand && dist(cand[0], cand[9]) >= MIN_HAND_SIZE) validIndices.push(i);
+        }
+        if (!validIndices.length) {
           tracker.lost(now);
+          twoHandSpan = null;
           const gone = now - lastSeen;
-          if (gone > FORGET_MS) pointer.reset();
+          if (gone > FORGET_MS) { pointer.reset(); prevPrimary = null; }
           pinched = false;
           const shown = gone <= HOLD_MS && store.get().visible;
-          if (!shown) setHand(h => (h.visible ? { ...h, visible: false, pressed: false, pinch: 0 } : h));
+          if (!shown) setHand(h => (h.visible ? { ...h, visible: false, pressed: false, dragging: false, twoHands: false, pinch: 0, peace: 0 } : h));
           log({ t: now, found: false, shown });
           return;
         }
         lastSeen = now;
-        const h = readHand(lm, res.worldLandmarks?.[0], pinched);
+
+        const validLm = validIndices.map(i => res.landmarks[i]);
+        const pick = pickPrimary(validLm);
+        const primaryIdx = validIndices[pick];
+        const lm = res.landmarks[primaryIdx];
+        const h = readHand(lm, res.worldLandmarks?.[primaryIdx], pinched);
+        prevPrimary = { x: h.x, y: h.y };
         pinched = h.pinched;
+
+        // Two-hand spread/pinch zoom when a second hand is clearly held up alongside the primary hand
+        let twoHands = false;
+        if (validIndices.length >= 2) {
+          const secIdx = validIndices.find(i => i !== primaryIdx)!;
+          const secLm = res.landmarks[secIdx];
+          const secInFrame = secLm.every(p => p.x > 0.02 && p.x < 0.98 && p.y > 0.02 && p.y < 0.98);
+          if (secInFrame && h.inFrame) {
+            twoHands = true;
+            const span = Math.hypot((1 - lm[9].x) - (1 - secLm[9].x), lm[9].y - secLm[9].y);
+            if (twoHandSpan !== null && span > 0.06 && twoHandSpan > 0.06) {
+              const ratio = span / twoHandSpan;
+              if (Math.abs(ratio - 1) > 0.015 && ratio > 0.7 && ratio < 1.4) {
+                cb.current.onZoom?.(ratio);
+                twoHandSpan = twoHandSpan * 0.4 + span * 0.6;
+              }
+            } else {
+              twoHandSpan = span;
+            }
+          } else {
+            twoHandSpan = null;
+          }
+        } else {
+          twoHandSpan = null;
+        }
+
         const p = pointer.update({ t: now, x: h.x, y: h.y, closed: h.pinched, ratio: h.ratio });
         log({ t: now, found: true, x: +h.x.toFixed(3), y: +h.y.toFixed(3), size: +h.size.toFixed(3), pinch: +h.ratio.toFixed(3), pinched: h.pinched, inFrame: h.inFrame, click: !!(p.active && p.click), shown: p.active });
         if (!p.active) return; // still settling: a brief false detection never shows or clicks
         if (p.click) cb.current.onClick(p.click.x, p.click.y);
-        // Swipes and waves only with an open hand, never while pinching
-        const g = tracker.push({ t: now, x: h.x, y: h.y, open: h.open });
-        if (g) cb.current.onGesture(g);
-        setHand({ visible: true, x: p.x, y: p.y, open: h.open, pressed: p.pressed, pinch: p.pressed ? 1 : h.pinch });
+        if (p.dragStart) cb.current.onDragStart?.(p.dragStart.x, p.dragStart.y);
+        if (p.dragDelta) cb.current.onDragMove?.(p.dragDelta.dx, p.dragDelta.dy, p.x, p.y);
+        if (p.dragEnd) cb.current.onDragEnd?.();
+        // Swipes, waves, and peace pose never trigger while actively dragging
+        if (!p.dragging) {
+          const g = tracker.push({ t: now, x: h.x, y: h.y, open: h.open, peace: h.peace });
+          if (g) cb.current.onGesture(g);
+        }
+        setHand({
+          visible: true,
+          x: p.x,
+          y: p.y,
+          open: h.open,
+          pressed: p.pressed,
+          dragging: p.dragging,
+          twoHands,
+          pinch: p.pressed ? 1 : h.pinch,
+          peace: tracker.peaceProgress,
+        });
       } catch (e) {
         console.warn('[Gestures] detection failed', e);
       }
@@ -217,7 +302,12 @@ export function useHandGestures(opts: {
     setError('');
     loadLandmarker()
       .then(async (lmk) => {
-        await video.play();
+        try {
+          await video.play();
+        } catch (playErr: any) {
+          if (stopped || playErr?.name === 'AbortError') return;
+          throw playErr;
+        }
         if (stopped) return;
         setReady(true);
         tick(lmk);

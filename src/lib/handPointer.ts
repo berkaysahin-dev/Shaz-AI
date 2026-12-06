@@ -37,20 +37,27 @@ export interface PointerState {
   x: number;
   y: number;
   pressed: boolean;
+  /** True once a pinch transitions into a deliberate drag */
+  dragging: boolean;
   /** Set on the frame a click happens, at the spot the user aimed at before closing the hand */
   click: { x: number; y: number } | null;
+  /** Set on the frame a pinch-drag begins */
+  dragStart: { x: number; y: number } | null;
+  /** Per-frame movement delta in window space while dragging */
+  dragDelta: { dx: number; dy: number } | null;
+  /** True on the frame a pinch-drag releases */
+  dragEnd: boolean;
 }
 
 export const POINTER_TUNING = {
-  // Only the middle of the camera frame is needed to reach every corner of the window.
-  // Kept well inside the frame: reaching the window edge must never push the fingers out
-  // of the picture, where tracking falls apart (this broke the right-hand side before).
-  boxX: [0.3, 0.7] as [number, number],
-  boxY: [0.24, 0.64] as [number, number],
+  // Only the comfortable middle of the camera frame is needed to reach every corner of the window.
+  // Kept well inside the frame so reaching edges never pushes fingers out of view.
+  boxX: [0.25, 0.75] as [number, number],
+  boxY: [0.20, 0.68] as [number, number],
   // One Euro filter (window units / Hz): low cutoff kills jitter on a still hand,
   // beta lets fast moves through without lag. No dead zone: it makes the pointer stick and jump.
-  minCutoff: 0.5,
-  beta: 2.0,
+  minCutoff: 0.62,
+  beta: 2.35,
   dCutoff: 1.0,
   /** The hand must be tracked this long before the pointer appears and can click */
   settleMs: 220,
@@ -64,8 +71,10 @@ export const POINTER_TUNING = {
   gapMs: 150,
   /** A pinch that starts while the hand is sweeping faster than this (windows/s) is not a click */
   maxClickSpeed: 1.1,
-  /** The pointer holds still this long after a press, then follows the hand again */
+  /** The pointer holds still this long after a press unless the user intentionally drags */
   freezeMs: 350,
+  /** Hand movement (window units) while pinched that switches from click-hold into pinch-drag */
+  dragThreshold: 0.028,
   /** An open hand must last this long to release a press */
   releaseMs: 140,
   /** Clicks land where the pointer was this long before the fingers started closing */
@@ -111,6 +120,9 @@ export class HandPointer {
   private firstSeen = 0;
   private trail: { t: number; x: number; y: number }[] = [];
   private pressed = false;
+  private dragging = false;
+  private dragArmed = false;
+  private dragAnchor = { x: 0.5, y: 0.5 };
   private openSince = 0;
   private closedSince = 0;
   private lastClick = -Infinity;
@@ -137,6 +149,8 @@ export class HandPointer {
     this.firstSeen = 0;
     this.trail.length = 0;
     this.pressed = false;
+    this.dragging = false;
+    this.dragArmed = false;
     this.openSince = 0;
     this.closedSince = 0;
     this.lastOpenRun = 0;
@@ -153,6 +167,8 @@ export class HandPointer {
       this.lastOpenRun = 0;
       this.closedSince = 0;
       this.lastWideOpen = -Infinity;
+      this.dragging = false;
+      this.dragArmed = false;
     }
     const ratio = s.ratio ?? (s.closed ? 0.1 : 0.9);
     if (ratio >= PINCH.open) this.lastWideOpen = s.t;
@@ -162,19 +178,17 @@ export class HandPointer {
     const target = mapToWindow(s.x, s.y);
     const fx = this.fx.filter(target.x, dt);
     const fy = this.fy.filter(target.y, dt);
-    // Held still briefly after a press, so pinching never drags the pointer off the button.
-    // Only briefly: a hand misread as pinched for long must not leave a dead pointer.
-    if (!this.pressed || s.t - this.pressedAt > T.freezeMs) {
-      this.px = fx;
-      this.py = fy;
-    }
-    this.trail.push({ t: s.t, x: this.px, y: this.py });
-    while (this.trail.length && s.t - this.trail[0].t > 800) this.trail.shift();
+    const prevPx = this.px;
+    const prevPy = this.py;
 
     const active = s.t - this.firstSeen >= T.settleMs;
 
     // Debounced open/closed: one odd frame never changes the state
     let click: PointerState['click'] = null;
+    let dragStart: PointerState['dragStart'] = null;
+    let dragDelta: PointerState['dragDelta'] = null;
+    let dragEnd = false;
+
     if (s.closed) {
       this.openSince = 0;
       if (!this.closedSince) this.closedSince = s.t;
@@ -192,14 +206,60 @@ export class HandPointer {
           this.px = aim.x;
           this.py = aim.y;
           this.lastClick = s.t;
+          this.dragArmed = true;
+          this.dragAnchor = { x: aim.x, y: aim.y };
         }
       }
     } else {
       if (!this.openSince) this.openSince = s.t;
       this.lastOpenRun = s.t - this.openSince;
       this.closedSince = 0;
-      if (this.pressed && s.t - this.openSince >= T.releaseMs) this.pressed = false;
+      if (this.pressed && s.t - this.openSince >= T.releaseMs) {
+        this.pressed = false;
+        this.dragArmed = false;
+        if (this.dragging) {
+          this.dragging = false;
+          dragEnd = true;
+        }
+      }
     }
-    return { active, x: this.px, y: this.py, pressed: this.pressed, click };
+
+    // Check if a held deliberate pinch turned into a drag (moving past dragThreshold)
+    if (this.pressed && this.dragArmed && !this.dragging) {
+      const moved = Math.hypot(fx - this.dragAnchor.x, fy - this.dragAnchor.y);
+      if (moved >= T.dragThreshold) {
+        this.dragging = true;
+        dragStart = { x: this.dragAnchor.x, y: this.dragAnchor.y };
+      }
+    }
+
+    // Held still briefly after a press so clicks stay on target; moves freely once dragging or after freezeMs
+    if (!this.pressed || this.dragging || s.t - this.pressedAt > T.freezeMs) {
+      this.px = fx;
+      this.py = fy;
+    }
+
+    if (this.dragging) {
+      const dx = this.px - prevPx;
+      const dy = this.py - prevPy;
+      if (Math.abs(dx) > 1e-5 || Math.abs(dy) > 1e-5) {
+        dragDelta = { dx, dy };
+      }
+    }
+
+    this.trail.push({ t: s.t, x: this.px, y: this.py });
+    while (this.trail.length && s.t - this.trail[0].t > 800) this.trail.shift();
+
+    return {
+      active,
+      x: this.px,
+      y: this.py,
+      pressed: this.pressed,
+      dragging: this.dragging,
+      click,
+      dragStart,
+      dragDelta,
+      dragEnd,
+    };
   }
 }

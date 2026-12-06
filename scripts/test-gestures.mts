@@ -4,7 +4,7 @@ import { GestureTracker } from '../src/lib/gestureTracker.ts';
 import { readFileSync } from 'node:fs';
 import { HandPointer, mapToWindow, pinchClosed, POINTER_TUNING } from '../src/lib/handPointer.ts';
 
-type Path = (t: number) => { x: number; y: number; open: boolean } | null;
+type Path = (t: number) => { x: number; y: number; open: boolean; peace?: boolean } | null;
 let failed = 0;
 
 function check(name: string, ok: boolean, detail: string) {
@@ -176,6 +176,21 @@ function ratioPointer(durationMs: number, path: RPath) {
   const corner = mapToWindow(0.85, 0.75);
   check('frame edges reach the window corners', corner.x === 1 && corner.y === 1, JSON.stringify(corner));
 }
+{
+  // Pinch and move starts a drag and releases cleanly on open
+  const p = new HandPointer();
+  let starts = 0, moves = 0, ends = 0;
+  for (let t = 0; t <= 1800; t += 33) {
+    const closed = t > 400 && t < 1300;
+    const x = t > 600 && t < 1300 ? 0.45 + ((t - 600) / 700) * 0.2 : 0.45;
+    const s = p.update({ t, x, y: 0.45, closed, ratio: closed ? 0.15 : 0.85 });
+    if (s.dragStart) starts++;
+    if (s.dragDelta) moves++;
+    if (s.dragEnd) ends++;
+  }
+  check('pinch and move triggers drag lifecycle', starts === 1 && moves > 3 && ends === 1, JSON.stringify({ starts, moves, ends }));
+}
+gestures('peace pose held toggles hub once', 1500, t => ({ x: 0.5, y: 0.5, open: false, peace: t > 200 && t < 900 }), ['peace'], false);
 
 console.log(failed ? `${failed} FAILED` : 'ALL PASSED');
 process.exit(failed ? 1 : 0);
