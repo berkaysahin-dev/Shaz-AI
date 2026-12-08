@@ -1,7 +1,7 @@
 import { useState, useRef, useCallback, useEffect } from 'react';
 import { GEMINI_CONFIG } from '../config/geminiConfig';
 import { MicRecorder, playAudio, playShazSound, base64ToBytes, type Playback, type RecordingEnd } from '../lib/audio';
-import { generate, synthesizeSpeech, testConnection, GeminiError, type Content, type Part, type GeminiErrorKind } from '../lib/gemini';
+import { generate, synthesizeSpeech, testConnection, warmModels, GeminiError, type Content, type Part, type GeminiErrorKind } from '../lib/gemini';
 
 export { playShazSound };
 export type ShazStatus = 'idle' | 'listening' | 'processing' | 'speaking' | 'error';
@@ -380,7 +380,7 @@ export function useShaz(apiKey: string, language: ShazLanguage = 'tr-TR', routin
 
   const [voicePitch, setVoicePitchState] = useState<number>(() => readPref<number>('shaz_voice_pitch', 1.0));
   const [voiceRate, setVoiceRateState] = useState<number>(() => readPref<number>('shaz_voice_rate', 1.0));
-  const [voiceEngine, setVoiceEngineState] = useState<VoiceEngine>(() => readPref<string>('shaz_voice_engine', 'gemini') as VoiceEngine);
+  const [voiceEngine, setVoiceEngineState] = useState<VoiceEngine>(() => readPref<string>('shaz_voice_engine', 'edge') as VoiceEngine);
   const [geminiVoice, setGeminiVoiceState] = useState<string>(() => readPref<string>('shaz_gemini_voice', 'Charon'));
   const [edgeVoice, setEdgeVoiceState] = useState<string>(() => readPref<string>('shaz_edge_voice', 'tr-TR-AhmetNeural'));
   const [isAlwaysListening, setIsAlwaysListening] = useState<boolean>(() => {
@@ -652,11 +652,11 @@ export function useShaz(apiKey: string, language: ShazLanguage = 'tr-TR', routin
         if (session !== sessionRef.current) return;
         playShazSound('success');
 
-        // The news tool returns a ready-to-speak briefing; read it as is
+        // Action tools already return a ready-to-speak confirmation; only info tools need an extra LLM pass
         const news = outputs.find(o => o.name === 'show_news');
         if (news && !outputs.some(o => INFO_TOOLS.has(o.name))) {
           reply = news.result;
-        } else if (!reply || outputs.some(o => INFO_TOOLS.has(o.name))) {
+        } else if (outputs.some(o => INFO_TOOLS.has(o.name)) || (!reply && outputs.every(o => !o.result))) {
           // Let the model phrase the result naturally (needed for notes / status)
           const follow = await generate({
             apiKey: key,
@@ -670,6 +670,8 @@ export function useShaz(apiKey: string, language: ShazLanguage = 'tr-TR', routin
           }).catch(() => null);
           if (session !== sessionRef.current) return;
           reply = follow?.text || reply || outputs.map(o => o.result).join(' ');
+        } else if (!reply) {
+          reply = outputs.map(o => o.result).filter(Boolean).join(' ');
         }
       }
 
@@ -809,15 +811,15 @@ export function useShaz(apiKey: string, language: ShazLanguage = 'tr-TR', routin
     try {
       result = await recorder.record({
         onLevel: (l) => { if (!passive && session === sessionRef.current) setAudioLevel(l); },
-        endSilenceMs: passive ? 850 : mode === 'followup' ? 1100 : 1300,
+        endSilenceMs: passive ? 750 : mode === 'followup' ? 750 : 850,
         noSpeechTimeoutMs: passive ? 30000 : mode === 'followup' ? 5000 : 8000,
         maxDurationMs: passive ? 9000 : 25000,
         // "Wake Up Shaz" is a multi-word phrase; ignore brief clicks, coughs, and ambient hum
         ...(passive
-          ? { minLevel: 0.020, startAfterMs: 180, minSpeechMs: 520 }
+          ? { minLevel: 0.020, startAfterMs: 160, minSpeechMs: 480 }
           : mode === 'followup'
-            ? { minLevel: 0.018, startAfterMs: 160, minSpeechMs: 360 }
-            : {}),
+            ? { minLevel: 0.018, startAfterMs: 140, minSpeechMs: 320 }
+            : { startAfterMs: 100 }),
       });
     } catch (e: any) {
       if (session !== sessionRef.current) return;
@@ -1012,6 +1014,11 @@ export function useShaz(apiKey: string, language: ShazLanguage = 'tr-TR', routin
       updateStatus('idle');
     }
   }, [haltAll, updateStatus]);
+
+  // Pre-warm model discovery when API key changes so the first turn is instant
+  useEffect(() => {
+    if (apiKey.trim()) warmModels(apiKey);
+  }, [apiKey]);
 
   // Hands-free mode: start the background wake-word loop on launch and once a key is saved
   useEffect(() => {

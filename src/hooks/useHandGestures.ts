@@ -194,6 +194,8 @@ export function useHandGestures(opts: {
   enabled: boolean;
   stream: MediaStream | null;
   direct?: boolean;
+  pointerSpeed?: number;
+  pointerSensitivity?: number;
   tr?: boolean;
   onGesture: (g: Gesture) => void;
   /** Called with a window position (0..1) when the user pinches */
@@ -307,7 +309,16 @@ export function useHandGestures(opts: {
 
         const direct = !!cb.current.direct;
         const pt = direct ? cameraToWindow(h.x, h.y, video) : { x: h.x, y: h.y };
-        const p = pointer.update({ t: now, x: pt.x, y: pt.y, closed: h.pinched, ratio: h.ratio, mapped: direct });
+        const p = pointer.update({
+          t: now,
+          x: pt.x,
+          y: pt.y,
+          closed: h.pinched,
+          ratio: h.ratio,
+          mapped: direct,
+          speed: cb.current.pointerSpeed,
+          sensitivity: cb.current.pointerSensitivity,
+        });
         log({ t: now, found: true, x: +pt.x.toFixed(3), y: +pt.y.toFixed(3), size: +h.size.toFixed(3), pinch: +h.ratio.toFixed(3), pinched: h.pinched, inFrame: h.inFrame, click: !!(p.active && p.click), shown: p.active });
         if (!p.active) return; // still settling: a brief false detection never shows or clicks
         if (p.click) cb.current.onClick(p.click.x, p.click.y);

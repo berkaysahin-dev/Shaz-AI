@@ -16,7 +16,6 @@ export const GEMINI_CONFIG = {
   TOTAL_DEADLINE_MS: 30000,
   TTS_TIMEOUT_MS: 15000,
   DISCOVERY_TIMEOUT_MS: 5000,
-  // Messages of context sent with every request: the whole conversation since Shaz was
-  // opened (kept until it quits), capped only as a safety net for very long sessions
-  HISTORY_TURNS: 80,
+  // Messages of context sent with every request: keeps prompts lean and fast
+  HISTORY_TURNS: 24,
 };

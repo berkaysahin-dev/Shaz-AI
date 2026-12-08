@@ -13,18 +13,22 @@ export interface PointerSample {
   ratio?: number;
   /** When true, x/y are already exact window coordinates (skip boxX/boxY remapping) */
   mapped?: boolean;
+  /** Cursor travel speed multiplier (0.5..2.0, default 1.0) */
+  speed?: number;
+  /** Filter responsiveness / sensitivity multiplier (0.5..2.0, default 1.0) */
+  sensitivity?: number;
 }
 
 /**
  * Pinch thresholds on thumb-to-index distance over palm length (3D world landmarks).
  * Measured on a real webcam: a deliberate pinch reads 0.1–0.25, a relaxed or half-curled
- * hand drifts around 0.3–0.45, an open hand 0.7+.
+ * hand drifts around 0.3–0.45, an open hand 0.5+.
  */
 export const PINCH = {
-  press: 0.25,
+  press: 0.27,
   release: 0.45,
   /** The hand counts as clearly open above this; a click needs it shortly before the pinch */
-  open: 0.6,
+  open: 0.50,
 };
 
 /** Hysteresis on the pinch ratio, one frame at a time. */
@@ -64,32 +68,36 @@ export const POINTER_TUNING = {
   /** The hand must be tracked this long before the pointer appears and can click */
   settleMs: 220,
   /** A pinch must last this long to count (single-frame misreads are ignored) */
-  closeMs: 90,
+  closeMs: 65,
   /** ...and the hand must have been open at least this long before it */
-  armMs: 220,
+  armMs: 150,
   /** ...and clearly open (ratio above PINCH.open) no longer ago than this: a deliberate pinch is quick */
-  intentMs: 700,
+  intentMs: 1200,
   /** A gap in tracking longer than this disarms clicking until the hand is seen open again */
   gapMs: 150,
   /** A pinch that starts while the hand is sweeping faster than this (windows/s) is not a click */
-  maxClickSpeed: 1.1,
+  maxClickSpeed: 1.25,
   /** The pointer holds still this long after a press unless the user intentionally drags */
-  freezeMs: 350,
+  freezeMs: 320,
   /** Hand movement (window units) while pinched that switches from click-hold into pinch-drag */
   dragThreshold: 0.028,
   /** An open hand must last this long to release a press */
-  releaseMs: 140,
+  releaseMs: 120,
   /** Clicks land where the pointer was this long before the fingers started closing */
-  aimLagMs: 120,
-  debounceMs: 450,
+  aimLagMs: 65,
+  debounceMs: 320,
 };
 
 const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
 
-export function mapToWindow(x: number, y: number): { x: number; y: number } {
+export function mapToWindow(x: number, y: number, speed = 1): { x: number; y: number } {
   const [x0, x1] = POINTER_TUNING.boxX;
   const [y0, y1] = POINTER_TUNING.boxY;
-  return { x: clamp01((x - x0) / (x1 - x0)), y: clamp01((y - y0) / (y1 - y0)) };
+  const cx = (x0 + x1) * 0.5;
+  const cy = (y0 + y1) * 0.5;
+  const hw = ((x1 - x0) * 0.5) / Math.max(0.4, Math.min(2.5, speed));
+  const hh = ((y1 - y0) * 0.5) / Math.max(0.4, Math.min(2.5, speed));
+  return { x: clamp01((x - (cx - hw)) / (2 * hw)), y: clamp01((y - (cy - hh)) / (2 * hh)) };
 }
 
 const smoothingFactor = (dt: number, cutoff: number) => {
@@ -177,10 +185,17 @@ export class HandPointer {
     const dt = Math.max(0.008, (s.t - (this.lastT || s.t - 33)) / 1000);
     this.lastT = s.t;
 
-    const target = s.mapped ? { x: clamp01(s.x), y: clamp01(s.y) } : mapToWindow(s.x, s.y);
+    const speed = Math.max(0.4, Math.min(2.5, s.speed ?? 1));
+    const sens = Math.max(0.4, Math.min(2.5, s.sensitivity ?? 1));
+    const target = s.mapped
+      ? {
+          x: clamp01(0.5 + (s.x - 0.5) * speed),
+          y: clamp01(0.5 + (s.y - 0.5) * speed),
+        }
+      : mapToWindow(s.x, s.y, speed);
     // Direct mirror tracking uses higher responsiveness so the cursor stays glued on the fingertip
-    const minCut = s.mapped ? 1.4 : T.minCutoff;
-    const beta = s.mapped ? 4.0 : T.beta;
+    const minCut = (s.mapped ? 1.4 : T.minCutoff) * sens;
+    const beta = (s.mapped ? 4.0 : T.beta) * sens;
     const fx = this.fx.filter(target.x, dt, minCut, beta);
     const fy = this.fy.filter(target.y, dt, minCut, beta);
     const prevPx = this.px;
@@ -198,15 +213,15 @@ export class HandPointer {
       this.openSince = 0;
       if (!this.closedSince) this.closedSince = s.t;
       if (!this.pressed && s.t - this.closedSince >= T.closeMs) {
-        this.pressed = true;
-        this.pressedAt = s.t;
         const armedFor = this.lastOpenRun;
         const calm = this.speedAround(this.closedSince) <= T.maxClickSpeed;
         const deliberate = this.closedSince - this.lastWideOpen <= T.intentMs;
         if (active && calm && deliberate && armedFor >= T.armMs && s.t - this.lastClick >= T.debounceMs) {
+          this.pressed = true;
+          this.pressedAt = s.t;
           // Aim at where the pointer was just before the fingers began to close
           const aimT = this.closedSince - T.aimLagMs;
-          const aim = [...this.trail].reverse().find(p => p.t <= aimT) || this.trail[0];
+          const aim = [...this.trail].reverse().find(p => p.t <= aimT) || this.trail[0] || { x: fx, y: fy };
           click = { x: aim.x, y: aim.y };
           this.px = aim.x;
           this.py = aim.y;

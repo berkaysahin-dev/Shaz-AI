@@ -69,6 +69,7 @@ html,
 body {
   margin: 0;
   height: 100vh;
+  overflow: hidden;
 }
 
 body {
@@ -125,6 +126,7 @@ textarea {
   flex-direction: column;
   height: 100vh;
   position: relative;
+  overflow: hidden;
 }
 
 .titlebar {
@@ -183,6 +185,7 @@ textarea {
   display: flex;
   flex: 1;
   min-height: 0;
+  overflow: hidden;
 }
 
 /* ==========================================================================
@@ -2076,6 +2079,18 @@ html.is-mini #app {
 .mini-btn.muted {
   background: color-mix(in srgb, var(--red) 24%, transparent);
   color: var(--red);
+}
+
+.mini-btn.close {
+  width: 24px;
+  height: 24px;
+  background: transparent;
+  color: var(--label-2);
+}
+
+.mini-btn.close:hover {
+  background: color-mix(in srgb, var(--red) 28%, transparent);
+  color: #fff;
 }
 
 .mini-btn:disabled {

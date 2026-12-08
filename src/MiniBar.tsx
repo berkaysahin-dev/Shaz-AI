@@ -186,6 +186,17 @@ export function MiniBar() {
               </svg>
             )}
           </button>
+
+          <button
+            className="mini-btn close"
+            {...button('hide')}
+            aria-label={t('Mini menüyü kapat', 'Hide mini menu')}
+            title={t('Mini menüyü kapat', 'Hide mini menu')}
+          >
+            <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" aria-hidden="true">
+              <path d="M2.5 2.5l7 7M9.5 2.5l-7 7" />
+            </svg>
+          </button>
         </span>
       </div>
     </div>

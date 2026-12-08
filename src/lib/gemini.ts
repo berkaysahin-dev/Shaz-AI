@@ -33,10 +33,26 @@ export interface GenerateResult {
    Model discovery
    -------------------------------------------------------------------------- */
 
-let modelCache: { key: string; names: string[] } | null = null;
+let modelCache: { key: string; names: string[]; at: number } | null = null;
+const MODEL_CACHE_TTL_MS = 30 * 60 * 1000;
+
+function loadStoredModels(apiKey: string): string[] | null {
+  try {
+    const raw = sessionStorage.getItem('shaz_model_cache');
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed?.key === apiKey && Array.isArray(parsed.names) && Date.now() - (parsed.at || 0) < MODEL_CACHE_TTL_MS) {
+      modelCache = parsed;
+      return parsed.names;
+    }
+  } catch { /* ignore */ }
+  return null;
+}
 
 async function listModels(apiKey: string): Promise<string[]> {
-  if (modelCache?.key === apiKey) return modelCache.names;
+  if (modelCache?.key === apiKey && Date.now() - modelCache.at < MODEL_CACHE_TTL_MS) return modelCache.names;
+  const stored = loadStoredModels(apiKey);
+  if (stored) return stored;
   for (let attempt = 0; attempt < 2; attempt++) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), GEMINI_CONFIG.DISCOVERY_TIMEOUT_MS);
@@ -50,13 +66,14 @@ async function listModels(apiKey: string): Promise<string[]> {
       const names: string[] = (data.models || [])
         .filter((m: any) => (m.supportedGenerationMethods || []).includes('generateContent'))
         .map((m: any) => String(m.name).replace(/^models\//, ''));
-      modelCache = { key: apiKey, names };
+      modelCache = { key: apiKey, names, at: Date.now() };
+      try { sessionStorage.setItem('shaz_model_cache', JSON.stringify(modelCache)); } catch { /* ignore */ }
       return names;
     } catch (e) {
       // Auth problems are worth surfacing right away; transient network glitches retry once
       if (e instanceof GeminiError && (e.kind === 'auth' || e.kind === 'region')) throw e;
       if (attempt === 0) {
-        await new Promise(r => setTimeout(r, 350));
+        await new Promise(r => setTimeout(r, 250));
         continue;
       }
       console.warn('[Gemini] model discovery failed, using defaults', e);
@@ -66,6 +83,13 @@ async function listModels(apiKey: string): Promise<string[]> {
     }
   }
   return [];
+}
+
+/** Pre-warms the model list in the background so the first request has zero discovery delay. */
+export function warmModels(apiKey: string) {
+  const k = apiKey.trim();
+  if (!k) return;
+  void listModels(k).catch(() => {});
 }
 
 const EXCLUDE = /(tts|image|live|native-audio|embedding|computer-use|robotics|learnlm|gemma|aqa|veo|imagen|lyria|thinking-exp|deep-research|customtools)/i;
@@ -82,8 +106,11 @@ function isPreview(name: string) {
 function rankChat(names: string[], preferLite: boolean): string[] {
   const usable = names.filter(n => n.startsWith('gemini') && !EXCLUDE.test(n) && /(flash|pro)/.test(n));
   const score = (n: string) => {
-    if (n === 'gemini-flash-latest') return preferLite ? 900 : 1000;
-    if (n === 'gemini-flash-lite-latest') return preferLite ? 1000 : 880;
+    // Concrete 2.5 models support thinkingBudget: 0 reliably with lowest latency
+    if (n === 'gemini-2.5-flash-lite') return preferLite ? 1100 : 890;
+    if (n === 'gemini-2.5-flash') return preferLite ? 920 : 1100;
+    if (n === 'gemini-flash-latest') return preferLite ? 880 : 960;
+    if (n === 'gemini-flash-lite-latest') return preferLite ? 960 : 860;
     const lite = /flash-lite/.test(n);
     const flash = /flash/.test(n) && !lite;
     let s = versionOf(n) * 100;
@@ -141,8 +168,8 @@ function toGeminiError(status: number, err: any): GeminiError {
 
 function thinkingFor(model: string): any | undefined {
   // Thinking adds seconds of latency that a voice assistant can't afford
-  if (/2\.5-flash/.test(model)) return { thinkingBudget: 0 };
-  if (/gemini-3/.test(model) || /flash-latest|flash-lite-latest/.test(model)) return { thinkingLevel: 'low' };
+  if (/gemini-3/.test(model)) return { thinkingLevel: 'minimal' };
+  if (/2\.5-flash|flash-latest|flash-lite-latest/.test(model)) return { thinkingBudget: 0 };
   return undefined;
 }
 
@@ -205,8 +232,11 @@ export async function generate(opts: GenerateOptions): Promise<GenerateResult> {
 
         if (!res.ok) {
           const msg = String(data?.error?.message || '');
-          // This model doesn't accept the thinking setting: retry the same model without it
-          if (res.status === 400 && thinking && /thinking/i.test(msg)) { thinking = undefined; continue; }
+          // If a model rejects thinkingBudget, try minimal thinkingLevel before dropping thinking config
+          if (res.status === 400 && thinking && /thinking/i.test(msg)) {
+            thinking = thinking.thinkingBudget !== undefined ? { thinkingLevel: 'minimal' } : undefined;
+            continue;
+          }
           const err = toGeminiError(res.status, data?.error);
           if (err.kind === 'auth' || err.kind === 'region') throw err; // another model won't help
           console.warn(`[Gemini] ${model} failed (${res.status}): ${msg}`);

@@ -121,7 +121,7 @@ export function App() {
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const chatEndRef = useRef<HTMLDivElement | null>(null);
+  const chatMessagesRef = useRef<HTMLDivElement | null>(null);
 
   // In-app YouTube player
   const [video, setVideo] = useState<{ videos: YouTubeVideo[]; index: number } | null>(null);
@@ -145,8 +145,26 @@ export function App() {
   // Camera views: mirror background and hand-gesture control (both remembered)
   const [mirrorMode, setMirrorModeState] = useState(() => localStorage.getItem('shaz_mirror') === 'true');
   const [gesturesOn, setGesturesOnState] = useState(() => localStorage.getItem('shaz_gestures') === 'true');
+  const [pointerSpeed, setPointerSpeedState] = useState(() => {
+    const v = parseFloat(localStorage.getItem('shaz_pointer_speed') || '');
+    return Number.isFinite(v) ? Math.max(0.5, Math.min(2.0, v)) : 1.0;
+  });
+  const [pointerSensitivity, setPointerSensitivityState] = useState(() => {
+    const v = parseFloat(localStorage.getItem('shaz_pointer_sensitivity') || '');
+    return Number.isFinite(v) ? Math.max(0.5, Math.min(2.0, v)) : 1.0;
+  });
   const setMirrorMode = useCallback((v: boolean) => { setMirrorModeState(v); localStorage.setItem('shaz_mirror', String(v)); }, []);
   const setGesturesOn = useCallback((v: boolean) => { setGesturesOnState(v); localStorage.setItem('shaz_gestures', String(v)); }, []);
+  const setPointerSpeed = useCallback((v: number) => {
+    const clamped = Math.max(0.5, Math.min(2.0, Math.round(v * 10) / 10));
+    setPointerSpeedState(clamped);
+    localStorage.setItem('shaz_pointer_speed', String(clamped));
+  }, []);
+  const setPointerSensitivity = useCallback((v: number) => {
+    const clamped = Math.max(0.5, Math.min(2.0, Math.round(v * 10) / 10));
+    setPointerSensitivityState(clamped);
+    localStorage.setItem('shaz_pointer_sensitivity', String(clamped));
+  }, []);
   const [gestureToast, setGestureToast] = useState<{ label: string; n: number } | null>(null);
   const [wheelOpen, setWheelOpen] = useState(false);
   const [wheelMenu, setWheelMenu] = useState<WheelMenu>('root');
@@ -218,7 +236,10 @@ export function App() {
   }, [status, stopVoiceChat]);
 
   useEffect(() => {
-    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    const box = chatMessagesRef.current;
+    if (!box) return;
+    // Scroll only the chat container itself so ancestor layout containers never shift
+    box.scrollTo({ top: box.scrollHeight, behavior: 'smooth' });
   }, [conversation, currentResponse]);
 
   // System stats: one steady 2s poll for the app's lifetime. This used to live in the
@@ -872,20 +893,46 @@ export function App() {
     if (!target) return;
     playShazSound('tap');
     if (target.tagName === 'IFRAME') { sendVideo('toggle'); showGesture('pause'); return; }
-    if (target.matches('input, textarea, select')) { (target as HTMLInputElement).focus(); return; }
-    const cx = x * window.innerWidth;
-    const cy = y * window.innerHeight;
-    const opts = { bubbles: true, cancelable: true, clientX: cx, clientY: cy, view: window } as const;
-    target.dispatchEvent(new PointerEvent('pointerdown', { ...opts, pointerId: 1, isPrimary: true }));
-    target.dispatchEvent(new MouseEvent('mousedown', opts));
-    target.dispatchEvent(new PointerEvent('pointerup', { ...opts, pointerId: 1, isPrimary: true }));
-    target.dispatchEvent(new MouseEvent('mouseup', opts));
-    target.dispatchEvent(new MouseEvent('click', opts));
+    if (target instanceof HTMLInputElement && target.type === 'range') {
+      const rect = target.getBoundingClientRect();
+      const min = parseFloat(target.min || '0');
+      const max = parseFloat(target.max || '100');
+      const step = parseFloat(target.step || '1') || 1;
+      const ratio = Math.max(0, Math.min(1, (x * window.innerWidth - rect.left) / Math.max(1, rect.width)));
+      const raw = min + ratio * (max - min);
+      const snapped = Math.round((raw - min) / step) * step + min;
+      const val = String(Math.max(min, Math.min(max, Number(snapped.toFixed(4)))));
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+      setter?.call(target, val);
+      target.dispatchEvent(new Event('input', { bubbles: true }));
+      target.dispatchEvent(new Event('change', { bubbles: true }));
+      target.focus();
+      return;
+    }
+    if (target.matches('input:not([type="checkbox"]):not([type="radio"]):not([type="button"]):not([type="submit"]), textarea, select')) {
+      (target as HTMLElement).focus();
+      target.click();
+      return;
+    }
+    const rect = target.getBoundingClientRect();
+    const rawX = x * window.innerWidth;
+    const rawY = y * window.innerHeight;
+    const cx = rect.width > 2 ? Math.max(rect.left + 1, Math.min(rect.right - 1, rawX)) : rawX;
+    const cy = rect.height > 2 ? Math.max(rect.top + 1, Math.min(rect.bottom - 1, rawY)) : rawY;
+    const mOpts = { bubbles: true, cancelable: true, clientX: cx, clientY: cy, view: window, button: 0, detail: 1 } as const;
+    const pOpts = { ...mOpts, pointerId: 1, isPrimary: true, pointerType: 'mouse' } as const;
+    target.dispatchEvent(new PointerEvent('pointerdown', { ...pOpts, buttons: 1 }));
+    target.dispatchEvent(new MouseEvent('mousedown', { ...mOpts, buttons: 1 }));
+    target.dispatchEvent(new PointerEvent('pointerup', { ...pOpts, buttons: 0 }));
+    target.dispatchEvent(new MouseEvent('mouseup', { ...mOpts, buttons: 0 }));
+    target.click();
   };
   const gestures = useHandGestures({
     enabled: gesturesOn,
     stream: camera.stream,
     direct: mirrorMode,
+    pointerSpeed,
+    pointerSensitivity,
     tr: isTr,
     onGesture: handleGesture,
     onClick: handleHandClick,
@@ -1409,7 +1456,7 @@ export function App() {
                   </div>
                 </div>
 
-                <div className="chat-messages">
+                <div className="chat-messages" ref={chatMessagesRef}>
                   {conversation.length === 0 && (
                     <div className="chat-empty-state">
                       <div className="chat-empty-title">{t('Size nasıl yardımcı olabilirim?', 'How can I help?')}</div>
@@ -1460,7 +1507,6 @@ export function App() {
                       </motion.div>
                     );
                   })}
-                  <div ref={chatEndRef} />
                 </div>
 
                 <div className="chat-input-container">
@@ -1772,6 +1818,27 @@ export function App() {
             : t('Hızlı ses, Microsoft nöral sesleriyle anında yanıt verir.', 'The fast voice answers instantly using Microsoft neural voices.')}
         </div>
 
+        <div className="group-label" style={{ marginTop: 16 }}>{t('El İmleci', 'Hand Cursor')}</div>
+        <div className="group">
+          <div className="group-row stack">
+            <div className="row-head">
+              <span>{t('İmleç hızı', 'Cursor speed')}</span>
+              <span className="row-value">{pointerSpeed.toFixed(1)}×</span>
+            </div>
+            <Slider min={0.5} max={2.0} step={0.1} value={pointerSpeed} onChange={setPointerSpeed} />
+          </div>
+          <div className="group-row stack">
+            <div className="row-head">
+              <span>{t('Takip hassasiyeti', 'Tracking sensitivity')}</span>
+              <span className="row-value">{pointerSensitivity.toFixed(1)}×</span>
+            </div>
+            <Slider min={0.5} max={2.0} step={0.1} value={pointerSensitivity} onChange={setPointerSensitivity} />
+          </div>
+        </div>
+        <div className="group-footnote">
+          {t('Hız imlecin ekrandaki hareket mesafesini, hassasiyet ise parmağınıza tepki çabukluğunu ayarlar.', 'Speed controls cursor travel distance; sensitivity adjusts how sharply it reacts to your finger.')}
+        </div>
+
         <div className="sheet-footer">
           <button className="btn btn-secondary btn-lg" onClick={handleCloseSettings}>
             {hasSavedKey ? t('Vazgeç', 'Cancel') : t('Şimdi Değil', 'Not Now')}
@@ -1809,10 +1876,10 @@ function MirrorClock({ tr }: { tr: boolean }) {
 }
 
 /** Elements the air pointer can press */
-const HAND_TARGETS = 'button, a[href], [role="button"], [role="tab"], [role="switch"], [role="radio"], input, select, textarea, label, iframe';
+const HAND_TARGETS = 'button, a[href], [role="button"], [role="tab"], [role="switch"], [role="radio"], [role="menuitem"], input, select, textarea, label, iframe, .np-story, .vp-item';
 
 /** Within this many pixels the pointer snaps onto the nearest control, so small buttons are easy to hit */
-const HAND_SNAP_PX = 26;
+const HAND_SNAP_PX = 34;
 
 function targetAtPx(px: number, py: number): HTMLElement | null {
   const el = document.elementFromPoint(px, py) as HTMLElement | null;

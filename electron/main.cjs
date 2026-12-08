@@ -277,21 +277,40 @@ const APP_COMMANDS = [
 
 let miniWindow = null;
 let miniSize = { width: 300, height: 40 };
+let miniAnchor = null;
 let lastShazState = null;
 /** UI language reported by the main page, so the tray and notifications follow it */
 let uiTr = true;
 const L = (tr, en) => (uiTr ? tr : en);
 
-// The menu's position is kept as its top-center point, so it stays put while its width changes
-// fromSaved: place from the saved spot (on creation, or "re-centre" with nothing saved).
-// Otherwise keep it where it is now, only resized and kept on screen. Re-reading the saved
-// spot on every resize threw the menu back to its old monitor whenever it was dragged onto
-// a screen with different scaling (the size changes by a pixel there).
+function applyMiniBounds(bounds) {
+  if (!miniWindow || miniWindow.isDestroyed()) return;
+  const target = {
+    x: Math.round(bounds.x),
+    y: Math.round(bounds.y),
+    width: Math.round(bounds.width),
+    height: Math.round(bounds.height),
+  };
+  try {
+    // Temporarily unlocking resizable avoids Windows DPI clipping/drift on setBounds
+    miniWindow.setResizable(true);
+    miniWindow.setMinimumSize(120, 32);
+    miniWindow.setBounds(target);
+    miniWindow.setResizable(false);
+  } catch {
+    miniWindow.setBounds(target);
+  }
+}
+
+// The menu's position is kept as its top-center point, so it stays put while its width changes.
+// Keep an explicit in-memory anchor so DPI rounding on resize never drifts the window across the screen.
 function placeMini(fromSaved = false) {
   if (!miniWindow || miniWindow.isDestroyed()) return;
   const { screen } = require('electron');
-  const cur = miniWindow.getBounds();
-  const saved = fromSaved ? appSettings.miniPos : { cx: cur.x + cur.width / 2, y: cur.y };
+  if (fromSaved || !miniAnchor) {
+    miniAnchor = appSettings.miniPos ? { cx: appSettings.miniPos.cx, y: appSettings.miniPos.y } : null;
+  }
+  const saved = miniAnchor;
   const display = saved ? screen.getDisplayNearestPoint({ x: Math.round(saved.cx), y: Math.round(saved.y) }) : screen.getPrimaryDisplay();
   const wa = display.workArea;
   const cx = saved ? saved.cx : wa.x + wa.width / 2;
@@ -299,7 +318,8 @@ function placeMini(fromSaved = false) {
   // Keep it fully on screen (e.g. after a monitor was unplugged)
   const x = Math.min(Math.max(wa.x, Math.round(cx - miniSize.width / 2)), wa.x + wa.width - miniSize.width);
   const y = Math.min(Math.max(wa.y, Math.round(top)), wa.y + wa.height - miniSize.height);
-  miniWindow.setBounds({ x, y, width: miniSize.width, height: miniSize.height });
+  if (!miniAnchor) miniAnchor = { cx: x + miniSize.width / 2, y };
+  applyMiniBounds({ x, y, width: miniSize.width, height: miniSize.height });
 }
 
 let miniWatchdog = null;
@@ -583,11 +603,13 @@ function createWindow() {
     miniGrab = null;
     if (!miniWindow || miniWindow.isDestroyed()) return;
     const b = miniWindow.getBounds();
-    appSettings.miniPos = { cx: b.x + b.width / 2, y: b.y };
+    miniAnchor = { cx: b.x + b.width / 2, y: b.y };
+    appSettings.miniPos = { ...miniAnchor };
     saveAppSettings();
     placeMini(); // snaps back inside the screen if dropped partly off it
     const nb = miniWindow.getBounds();
-    appSettings.miniPos = { cx: nb.x + nb.width / 2, y: nb.y };
+    miniAnchor = { cx: nb.x + nb.width / 2, y: nb.y };
+    appSettings.miniPos = { ...miniAnchor };
     saveAppSettings();
   });
 
@@ -599,7 +621,7 @@ function createWindow() {
     if (miniGrab) {
       // Mid-drag: just take the new size, the cursor decides the position
       const b = miniWindow.getBounds();
-      miniWindow.setBounds({ x: b.x, y: b.y, width: w, height: h });
+      applyMiniBounds({ x: b.x, y: b.y, width: w, height: h });
     } else placeMini();
   });
 
