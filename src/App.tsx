@@ -1015,6 +1015,7 @@ export function App() {
     { icon: <Icon.note size={16} />, label: t('Bugünkü hedeflerimi not al', 'Take a note of today’s goals'), cmd: t('Bugünkü hedeflerimi not al', 'Take a note of my goals for today') },
     { icon: <Icon.clock size={16} />, label: t('10 dakika sonra su içmeyi hatırlat', 'Remind me to drink water in 10 min'), cmd: t('10 dakika sonra bana su içmeyi hatırlat', 'Remind me to drink water in 10 minutes') },
     { icon: <Icon.music size={16} />, label: t('Lo-fi müzik aç', 'Play some lo-fi music'), cmd: t("YouTube'dan lo-fi müzik aç", 'Play lo-fi music from YouTube') },
+    { icon: <Icon.display size={16} />, label: t('Ekrandaki kontrolleri numaralandır', 'Number screen controls'), cmd: t('Numaraları göster', 'Show numbers') },
     { icon: <Icon.display size={16} />, label: t('Bilgisayarım nasıl?', 'How is my computer doing?'), cmd: t('Bilgisayarımın durumu nasıl?', 'How is my computer doing?') },
   ];
 
@@ -1130,6 +1131,10 @@ export function App() {
             <button className="nav-row tool" onClick={() => { closeDrawer(); handleAnalyzeScreen(); }}>
               <span className="tool-icon blue"><ToolGlyph.display /></span>
               <span className="row-label">{t('Ekranı Analiz Et', 'Analyze Screen')}</span>
+            </button>
+            <button className="nav-row tool" onClick={() => { closeDrawer(); void sendTextMessage(t('Numaraları göster', 'Show numbers')); }}>
+              <span className="tool-icon teal"><ToolGlyph.display /></span>
+              <span className="row-label">{t('Kontrol Numaraları', 'Control Numbers')}</span>
             </button>
             <button className={`nav-row tool ${showCamera ? 'active' : ''}`} onClick={() => { closeDrawer(); handleToggleCamera(); }}>
               <span className="tool-icon gray"><ToolGlyph.camera /></span>

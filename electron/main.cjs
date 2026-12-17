@@ -984,6 +984,13 @@ function createWindow() {
     return screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
   }
 
+  async function yieldFocusToTarget() {
+    if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && mainWindow.isFocused()) {
+      mainWindow.minimize();
+      await new Promise((r) => setTimeout(r, 220));
+    }
+  }
+
   async function ensureOverlay(display) {
     const bounds = display.bounds;
     if (overlayWindow && !overlayWindow.isDestroyed()) {
@@ -1065,6 +1072,7 @@ function createWindow() {
 
   ipcMain.handle('desktop-inspect', async () => {
     const { screen } = require('electron');
+    await yieldFocusToTarget();
     const display = activeDisplay();
     const [image, snapshot] = await Promise.all([
       captureScreenData(display),
@@ -1081,6 +1089,7 @@ function createWindow() {
 
   ipcMain.handle('desktop-show-numbers', async () => {
     const { screen } = require('electron');
+    await yieldFocusToTarget();
     const display = activeDisplay();
     const snapshot = await snapshotWindows();
     const items = controlMap(snapshot, screen, display);
@@ -1100,6 +1109,7 @@ function createWindow() {
 
   ipcMain.handle('desktop-point-to', async (_e, { controlName, x, y, label }) => {
     const { screen } = require('electron');
+    await yieldFocusToTarget();
     const display = activeDisplay();
     if (controlName) {
       const snapshot = await snapshotWindows();
