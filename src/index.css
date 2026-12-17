@@ -1545,6 +1545,7 @@ html.is-electron .chat-sidebar {
 }
 
 .tool-icon.blue { background: linear-gradient(180deg, #2f8ff0 0%, #0071e3 100%); }
+.tool-icon.indigo { background: linear-gradient(180deg, #6e6cf7 0%, #5856d6 100%); }
 .tool-icon.purple { background: linear-gradient(180deg, #b77bff 0%, #8944e8 100%); }
 .tool-icon.gray { background: linear-gradient(180deg, #a1a1a6 0%, #6e6e73 100%); }
 .tool-icon.yellow { background: linear-gradient(180deg, #ffd84d 0%, #f5b400 100%); }
