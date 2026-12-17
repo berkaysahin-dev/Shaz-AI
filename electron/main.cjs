@@ -4,6 +4,8 @@ const http = require('http');
 const os = require('os');
 const crypto = require('crypto');
 const { registerMediaHandlers } = require('./media.cjs');
+const { borrowPointerAndClick, scrollAt, typeText, pressShortcut, openWindowsApp } = require('./desktop.cjs');
+const { snapshotWindows, controlMap, hints, findControlByName, layoutNumbers, isRiskyAction } = require('./controls.cjs');
 
 const isDev = process.env.NODE_ENV === 'development';
 
@@ -759,9 +761,13 @@ function createWindow() {
       const apps = APP_COMMANDS;
       const match = apps.find(a => a.keys.some(k => appName === k || appName.includes(k)));
       if (!match) {
+        const dynamicMsg = await openWindowsApp(appName).catch(() => null);
+        if (dynamicMsg) return dynamicMsg;
         return `${appName} için tanımlı bir kısayol yok.`;
       }
       if (!isInstalled(match)) {
+        const dynamicMsg = await openWindowsApp(appName).catch(() => null);
+        if (dynamicMsg) return dynamicMsg;
         if (match.browser) {
           // e.g. the "Wake Up Shaz -> open Brave" command on a PC without Brave
           await require('electron').shell.openExternal('https://www.google.com');
@@ -968,23 +974,82 @@ function createWindow() {
     };
   });
 
-  // Screenshot of what the user is looking at: the monitor under the mouse, with Shaz's
-  // own windows left out (excluded from capture, so the page behind them is what's seen).
-  ipcMain.handle('capture-screen', async () => {
-    const { desktopCapturer, screen } = require('electron');
-    const ours = [mainWindow, miniWindow].filter(w => w && !w.isDestroyed() && w.isVisible());
+  let overlayWindow = null;
+  let overlayTimer = null;
+  let activeNumbers = null; // { display, targets }
+  let pendingDesktopAction = null;
+
+  function activeDisplay() {
+    const { screen } = require('electron');
+    return screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+  }
+
+  async function ensureOverlay(display) {
+    const bounds = display.bounds;
+    if (overlayWindow && !overlayWindow.isDestroyed()) {
+      overlayWindow.setBounds(bounds);
+      if (!overlayWindow.isVisible()) overlayWindow.showInactive();
+      return overlayWindow;
+    }
+    overlayWindow = new BrowserWindow({
+      x: bounds.x,
+      y: bounds.y,
+      width: bounds.width,
+      height: bounds.height,
+      frame: false,
+      transparent: true,
+      resizable: false,
+      movable: false,
+      minimizable: false,
+      maximizable: false,
+      fullscreenable: false,
+      skipTaskbar: true,
+      hasShadow: false,
+      alwaysOnTop: true,
+      focusable: false,
+      show: false,
+      backgroundColor: '#00000000',
+      webPreferences: { nodeIntegration: true, contextIsolation: false, backgroundThrottling: false },
+    });
+    overlayWindow.setIgnoreMouseEvents(true);
+    overlayWindow.setAlwaysOnTop(true, 'screen-saver');
+    overlayWindow.setContentProtection(true);
+    overlayWindow.on('closed', () => { overlayWindow = null; });
+    await overlayWindow.loadFile(path.join(__dirname, 'overlay.html'));
+    overlayWindow.showInactive();
+    return overlayWindow;
+  }
+
+  function clearOverlay() {
+    clearTimeout(overlayTimer);
+    overlayTimer = null;
+    activeNumbers = null;
+    if (overlayWindow && !overlayWindow.isDestroyed()) {
+      overlayWindow.webContents.send('overlay-clear');
+      overlayWindow.hide();
+    }
+  }
+
+  async function sendOverlayMark(display, payload, autoClearMs = 0) {
+    const win = await ensureOverlay(display);
+    win.webContents.send('overlay-mark', payload);
+    if (autoClearMs > 0) {
+      clearTimeout(overlayTimer);
+      overlayTimer = setTimeout(clearOverlay, autoClearMs);
+    }
+  }
+
+  async function captureScreenData(display) {
+    const { desktopCapturer } = require('electron');
+    const ours = [mainWindow, miniWindow, overlayWindow].filter(w => w && !w.isDestroyed() && w.isVisible());
     try {
       ours.forEach(w => w.setContentProtection(true));
-      await new Promise(r => setTimeout(r, 120)); // let the compositor apply the exclusion
-
-      const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
-      // ~1600 px wide is plenty for reading text and much faster to send than full 4K
+      await new Promise(r => setTimeout(r, 120));
       const scale = Math.min(1, 1600 / (display.size.width * display.scaleFactor)) * display.scaleFactor;
       const thumbnailSize = { width: Math.round(display.size.width * scale), height: Math.round(display.size.height * scale) };
       const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize });
       const source = sources.find(s => String(s.display_id) === String(display.id)) || sources[0];
       if (!source || source.thumbnail.isEmpty()) return null;
-      // JPEG is ~5–10× smaller than PNG, so the upload to Gemini is quick
       return `data:image/jpeg;base64,${source.thumbnail.toJPEG(82).toString('base64')}`;
     } catch (e) {
       console.error('Screen capture error:', e);
@@ -992,6 +1057,172 @@ function createWindow() {
     } finally {
       ours.forEach(w => { if (!w.isDestroyed()) w.setContentProtection(false); });
     }
+  }
+
+  // Screenshot of what the user is looking at: the monitor under the mouse, with Shaz's
+  // own windows left out (excluded from capture, so the page behind them is what's seen).
+  ipcMain.handle('capture-screen', async () => captureScreenData(activeDisplay()));
+
+  ipcMain.handle('desktop-inspect', async () => {
+    const { screen } = require('electron');
+    const display = activeDisplay();
+    const [image, snapshot] = await Promise.all([
+      captureScreenData(display),
+      snapshotWindows(),
+    ]);
+    const items = controlMap(snapshot, screen, display);
+    return {
+      image,
+      hints: hints(items),
+      controlCount: items.length,
+      controls: items.slice(0, 48).map(({ name, role, x, y }) => ({ name, role, x, y })),
+    };
+  });
+
+  ipcMain.handle('desktop-show-numbers', async () => {
+    const { screen } = require('electron');
+    const display = activeDisplay();
+    const snapshot = await snapshotWindows();
+    const items = controlMap(snapshot, screen, display);
+    if (!items.length) {
+      return { ok: false, count: 0, message: L('Aktif pencerede numaralandırılacak kontrol bulunamadı.', 'No interactive controls found in the active window.') };
+    }
+    const { points, targets } = layoutNumbers(items, display.size);
+    activeNumbers = { display, targets };
+    await sendOverlayMark(display, { action: 'numbers', points }, 20000);
+    return { ok: true, count: targets.length, message: L(`${targets.length} kontrol numaralandırıldı. "3'e tıkla" diyebilirsiniz.`, `${targets.length} controls numbered. Say "click 3" to act.`) };
+  });
+
+  ipcMain.handle('desktop-hide-numbers', () => {
+    clearOverlay();
+    return { ok: true, message: L('Numaralar gizlendi.', 'Numbers hidden.') };
+  });
+
+  ipcMain.handle('desktop-point-to', async (_e, { controlName, x, y, label }) => {
+    const { screen } = require('electron');
+    const display = activeDisplay();
+    if (controlName) {
+      const snapshot = await snapshotWindows();
+      const items = controlMap(snapshot, screen, display);
+      const match = findControlByName(items, controlName);
+      if (match) {
+        await sendOverlayMark(display, { action: 'box', x: match.left, y: match.top, w: match.w, h: match.h, text: label || match.name }, 5000);
+        return { ok: true, found: true, message: L(`"${match.name}" gösterildi.`, `Highlighted "${match.name}".`) };
+      }
+      if (typeof x !== 'number' || typeof y !== 'number') {
+        return { ok: false, found: false, message: L(`"${controlName}" kontrolü aktif pencerede bulunamadı.`, `Could not find "${controlName}" in the active window.`) };
+      }
+    }
+    if (typeof x === 'number' && typeof y === 'number') {
+      await sendOverlayMark(display, { action: 'label', x, y, text: label || controlName || '' }, 5000);
+      return { ok: true, found: true, message: L('Konum işaretlendi.', 'Location highlighted.') };
+    }
+    return { ok: false, found: false, message: L('Gösterilecek hedef belirtilmedi.', 'No target specified.') };
+  });
+
+  async function executeDesktopClick({ x, y, button = 'left', count = 1, display }) {
+    const { screen } = require('electron');
+    const targetDisplay = display || activeDisplay();
+    await ensureOverlay(targetDisplay);
+    await borrowPointerAndClick(screen, targetDisplay, x, y, {
+      button,
+      count,
+      onMove: (nx, ny) => {
+        if (overlayWindow && !overlayWindow.isDestroyed()) {
+          overlayWindow.webContents.send('overlay-mark', { action: 'pointer', x: nx, y: ny });
+        }
+      },
+      onTap: () => {
+        if (overlayWindow && !overlayWindow.isDestroyed()) {
+          overlayWindow.webContents.send('overlay-mark', { action: 'tap' });
+        }
+      },
+    });
+    clearTimeout(overlayTimer);
+    overlayTimer = setTimeout(clearOverlay, 900);
+  }
+
+  ipcMain.handle('desktop-click', async (_e, { x, y, button = 'left', count = 1, number, controlName, confirmed = false }) => {
+    const { screen } = require('electron');
+    let targetX = x;
+    let targetY = y;
+    let targetLabel = controlName || '';
+    let targetDisplay = activeDisplay();
+
+    if (typeof number === 'number' && number >= 1) {
+      if (!activeNumbers || !activeNumbers.targets[number - 1]) {
+        return { ok: false, message: L(`${number} numaralı kontrol aktif değil. Önce "numaraları göster" deyin.`, `Number ${number} is not active. Say "show numbers" first.`) };
+      }
+      const item = activeNumbers.targets[number - 1];
+      targetX = item.x;
+      targetY = item.y;
+      targetLabel = item.name;
+      targetDisplay = activeNumbers.display;
+      clearOverlay();
+    } else if (controlName && (typeof targetX !== 'number' || typeof targetY !== 'number')) {
+      const snapshot = await snapshotWindows();
+      const items = controlMap(snapshot, screen, targetDisplay);
+      const match = findControlByName(items, controlName);
+      if (!match) {
+        return { ok: false, message: L(`"${controlName}" bulunamadı.`, `Could not find "${controlName}".`) };
+      }
+      targetX = match.x;
+      targetY = match.y;
+      targetLabel = match.name;
+    }
+
+    if (typeof targetX !== 'number' || typeof targetY !== 'number') {
+      return { ok: false, message: L('Tıklanacak koordinat belirlenemedi.', 'Could not determine click coordinates.') };
+    }
+
+    if (!confirmed && isRiskyAction(targetLabel)) {
+      pendingDesktopAction = { type: 'click', params: { x: targetX, y: targetY, button, count, targetLabel, display: targetDisplay } };
+      return {
+        ok: false,
+        needsConfirm: true,
+        description: L(`"${targetLabel}" üzerine tıklamak üzeresiniz. Onaylıyor musunuz?`, `About to click "${targetLabel}". Confirm?`),
+      };
+    }
+
+    await executeDesktopClick({ x: targetX, y: targetY, button, count, display: targetDisplay });
+    return {
+      ok: true,
+      message: targetLabel
+        ? L(`"${targetLabel}" tıklandı.`, `Clicked "${targetLabel}".`)
+        : L(`(${Math.round(targetX)}, ${Math.round(targetY)}) konumuna tıklandı.`, `Clicked at (${Math.round(targetX)}, ${Math.round(targetY)}).`),
+    };
+  });
+
+  ipcMain.handle('desktop-confirm', async (_e, { allow }) => {
+    const action = pendingDesktopAction;
+    pendingDesktopAction = null;
+    if (!allow || !action) {
+      return { ok: false, message: L('İşlem iptal edildi.', 'Action cancelled.') };
+    }
+    if (action.type === 'click') {
+      await executeDesktopClick(action.params);
+      return { ok: true, message: L(`"${action.params.targetLabel || 'Hedef'}" onaylandı ve tıklandı.`, `Confirmed and clicked "${action.params.targetLabel || 'target'}".`) };
+    }
+    return { ok: false, message: L('Bekleyen işlem bulunamadı.', 'No pending action.') };
+  });
+
+  ipcMain.handle('desktop-type', async (_e, { text }) => {
+    const val = String(text || '');
+    if (!val) return { ok: false, message: L('Yazılacak metin boş.', 'Text is empty.') };
+    await typeText(val);
+    return { ok: true, message: L(`Metin yazıldı.`, `Typed text.`) };
+  });
+
+  ipcMain.handle('desktop-press', async (_e, { key }) => {
+    const k = String(key || '').trim();
+    if (!k) return { ok: false, message: L('Tuş belirtilmedi.', 'No key specified.') };
+    pressShortcut(k);
+    return { ok: true, message: L(`"${k}" tuşuna basıldı.`, `Pressed "${k}".`) };
+  });
+
+  ipcMain.handle('desktop-scroll', async (_e, { direction = 'down', amount = 4, x, y }) => {
+    await scrollAt(require('electron').screen, activeDisplay(), direction, amount, x, y);
+    return { ok: true, message: L(direction === 'up' ? 'Yukarı kaydırıldı.' : 'Aşağı kaydırıldı.', `Scrolled ${direction}.`) };
   });
 
   ipcMain.handle('synthesize-speech', async (_event, { text, voice, rate, pitch }) => {

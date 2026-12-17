@@ -192,6 +192,8 @@ export function App() {
     errorMessage,
     errorKind,
     notice,
+    pendingDesktopConfirm,
+    confirmDesktopAction,
     isMuted,
     isAlwaysListening,
     toggleAlwaysListening,
@@ -1304,6 +1306,54 @@ export function App() {
                   : <Orb status={status} audioLevel={audioLevel} motionRef={orbMotionRef} />}
               </Canvas>
             </motion.div>
+
+            {pendingDesktopConfirm && (
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 10,
+                  padding: '8px 14px',
+                  borderRadius: 16,
+                  background: 'rgba(15, 23, 42, 0.85)',
+                  border: '1px solid rgba(56, 189, 248, 0.45)',
+                  backdropFilter: 'blur(16px)',
+                  fontSize: 13,
+                  color: '#f8fafc',
+                  maxWidth: 460,
+                }}
+              >
+                <span style={{ flex: 1 }}>{pendingDesktopConfirm}</span>
+                <button
+                  onClick={() => confirmDesktopAction(true)}
+                  style={{
+                    padding: '5px 12px',
+                    borderRadius: 10,
+                    border: 'none',
+                    background: '#38bdf8',
+                    color: '#0f172a',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                  }}
+                >
+                  {t('Onayla', 'Allow')}
+                </button>
+                <button
+                  onClick={() => confirmDesktopAction(false)}
+                  style={{
+                    padding: '5px 12px',
+                    borderRadius: 10,
+                    border: '1px solid rgba(255,255,255,0.2)',
+                    background: 'transparent',
+                    color: '#cbd5e1',
+                    fontWeight: 500,
+                    cursor: 'pointer',
+                  }}
+                >
+                  {t('İptal', 'Cancel')}
+                </button>
+              </div>
+            )}
 
             {/* Status capsule — fixed-height slot keeps the orb from shifting between states */}
             <div className="capsule-slot">

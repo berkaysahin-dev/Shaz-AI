@@ -199,23 +199,148 @@ const TOOLS = [{
         required: ['feature', 'enabled'],
       },
     },
+    {
+      name: 'inspect_screen',
+      description: 'Aktif ekranın görüntüsünü alır ve ekrandaki tıklanabilir butonların, sekmelerin, bağlantıların tam koordinatlarını (0-1000 arası) listeler. Ekranda bir şeye tıklamadan veya doldurmadan önce mutlaka bunu çağır.',
+      parameters: { type: 'OBJECT', properties: {} },
+    },
+    {
+      name: 'desktop_click',
+      description: 'Ekranda belirli bir koordinata (0-1000 arası x, y), kontrol adına veya aktif numaraya tıklar. Shaz kendi imlecini gösterip tıklar.',
+      parameters: {
+        type: 'OBJECT',
+        properties: {
+          x: { type: 'NUMBER', description: '0-1000 arası yatay koordinat' },
+          y: { type: 'NUMBER', description: '0-1000 arası dikey koordinat' },
+          control_name: { type: 'STRING', description: 'Kontrolün ekrandaki tam adı' },
+          number: { type: 'NUMBER', description: 'show_numbers ile gösterilen numara' },
+          button: { type: 'STRING', enum: ['left', 'right', 'double'] },
+        },
+      },
+    },
+    {
+      name: 'desktop_type',
+      description: 'Odaklanmış aktif pencereye veya metin kutusuna yazı yazar.',
+      parameters: {
+        type: 'OBJECT',
+        properties: { text: { type: 'STRING' } },
+        required: ['text'],
+      },
+    },
+    {
+      name: 'desktop_press',
+      description: 'Klavye tuşuna veya kısayola basar (ör. enter, tab, escape, ctrl+c, ctrl+v, alt+tab).',
+      parameters: {
+        type: 'OBJECT',
+        properties: { key: { type: 'STRING' } },
+        required: ['key'],
+      },
+    },
+    {
+      name: 'desktop_scroll',
+      description: 'Aktif pencereyi yukarı veya aşağı kaydırır.',
+      parameters: {
+        type: 'OBJECT',
+        properties: {
+          direction: { type: 'STRING', enum: ['up', 'down'] },
+          amount: { type: 'NUMBER' },
+        },
+        required: ['direction'],
+      },
+    },
+    {
+      name: 'show_numbers',
+      description: 'Aktif penceredeki tüm tıklanabilir kontrollerin yanına 1, 2, 3... numaralarını gösterir veya gizler.',
+      parameters: {
+        type: 'OBJECT',
+        properties: { visible: { type: 'BOOLEAN' } },
+        required: ['visible'],
+      },
+    },
+    {
+      name: 'point_to',
+      description: 'Tıklamadan ekrandaki bir butonu veya konumu görsel olarak işaretler ve gösterir.',
+      parameters: {
+        type: 'OBJECT',
+        properties: {
+          control_name: { type: 'STRING' },
+          x: { type: 'NUMBER' },
+          y: { type: 'NUMBER' },
+          label: { type: 'STRING' },
+        },
+      },
+    },
   ],
 }];
 
 // Tools whose result must be read and summarised by the model before replying
 const INFO_TOOLS = new Set(['get_notes', 'get_system_status']);
+const AGENT_TOOLS = new Set(['inspect_screen', 'desktop_click', 'desktop_type', 'desktop_press', 'desktop_scroll', 'show_numbers', 'point_to']);
 
 /** Tools the window itself handles (video player, news panel, camera views). */
 export const UI_TOOL_NAMES = new Set(['play_youtube', 'video_control', 'show_news', 'set_view']);
 export type UiToolHandler = (name: string, args: any) => Promise<string>;
 
-async function runTool(name: string, args: any, ui?: UiToolHandler | null): Promise<string> {
+async function runTool(name: string, args: any, ui?: UiToolHandler | null): Promise<{ text: string; imageBase64?: string; needsConfirm?: boolean }> {
   if (UI_TOOL_NAMES.has(name)) {
-    if (!ui) return 'Bu işlem şu an kullanılamıyor.';
-    try { return await ui(name, args || {}); } catch (e: any) { return `İşlem başarısız: ${e?.message || e}`; }
+    if (!ui) return { text: 'Bu işlem şu an kullanılamıyor.' };
+    try { return { text: await ui(name, args || {}) }; } catch (e: any) { return { text: `İşlem başarısız: ${e?.message || e}` }; }
   }
   const r = ipc();
-  if (!r) return 'Bu işlem yalnızca masaüstü uygulamasında yapılabilir.';
+  if (!r) return { text: 'Bu işlem yalnızca masaüstü uygulamasında yapılabilir.' };
+
+  if (name === 'inspect_screen') {
+    try {
+      const res = await r.invoke('desktop-inspect');
+      const img = typeof res?.image === 'string' ? res.image.split(',')[1] : undefined;
+      const hintText = res?.hints
+        ? `Aktif penceredeki ${res.controlCount} kontrol (0-1000 koordinat):\n${res.hints}`
+        : 'Aktif pencerede UI Automation kontrolü okunamadı; ekran görüntüsüne göre 0-1000 koordinat tahmin edebilirsin.';
+      return { text: hintText, imageBase64: img };
+    } catch (e: any) {
+      return { text: `Ekran incelenemedi: ${e?.message || e}` };
+    }
+  }
+  if (name === 'desktop_click') {
+    const btn = args.button === 'double' ? 'left' : (args.button || 'left');
+    const count = args.button === 'double' ? 2 : 1;
+    const res = await r.invoke('desktop-click', {
+      x: args.x,
+      y: args.y,
+      controlName: args.control_name,
+      number: args.number,
+      button: btn,
+      count,
+    });
+    if (res?.needsConfirm) return { text: res.description, needsConfirm: true };
+    return { text: res?.message || 'Tıklandı.' };
+  }
+  if (name === 'desktop_type') {
+    const res = await r.invoke('desktop-type', { text: args.text });
+    return { text: res?.message || 'Yazıldı.' };
+  }
+  if (name === 'desktop_press') {
+    const res = await r.invoke('desktop-press', { key: args.key });
+    return { text: res?.message || 'Tuşa basıldı.' };
+  }
+  if (name === 'desktop_scroll') {
+    const res = await r.invoke('desktop-scroll', { direction: args.direction || 'down', amount: args.amount || 4 });
+    return { text: res?.message || 'Kaydırıldı.' };
+  }
+  if (name === 'show_numbers') {
+    const res = await r.invoke(args.visible === false ? 'desktop-hide-numbers' : 'desktop-show-numbers');
+    return { text: res?.message || 'Tamam.' };
+  }
+  if (name === 'point_to') {
+    const res = await r.invoke('desktop-point-to', {
+      controlName: args.control_name,
+      x: args.x,
+      y: args.y,
+      label: args.label,
+    });
+    return { text: res?.message || 'İşaretlendi.' };
+  }
+
   const map: Record<string, [string, any]> = {
     open_app: ['open_app', { appName: args.app }],
     web_search: ['web_search', { query: args.query, site: args.site || 'google' }],
@@ -229,12 +354,12 @@ async function runTool(name: string, args: any, ui?: UiToolHandler | null): Prom
     lock_screen: ['lock_screen', {}],
   };
   const target = map[name];
-  if (!target) return 'Bilinmeyen işlem.';
+  if (!target) return { text: 'Bilinmeyen işlem.' };
   try {
     const res = await r.invoke('execute-tool', { name: target[0], args: target[1] });
-    return typeof res === 'string' ? res : JSON.stringify(res);
+    return { text: typeof res === 'string' ? res : JSON.stringify(res) };
   } catch (e: any) {
-    return `İşlem başarısız: ${e?.message || e}`;
+    return { text: `İşlem başarısız: ${e?.message || e}` };
   }
 }
 
@@ -376,6 +501,7 @@ export function useShaz(apiKey: string, language: ShazLanguage = 'tr-TR', routin
   const [errorMessage, setErrorMessage] = useState('');
   const [errorKind, setErrorKind] = useState<ShazErrorKind | null>(null);
   const [notice, setNotice] = useState('');
+  const [pendingDesktopConfirm, setPendingDesktopConfirm] = useState<string | null>(null);
   const [isMuted, setIsMuted] = useState(false);
 
   const [voicePitch, setVoicePitchState] = useState<number>(() => readPref<number>('shaz_voice_pitch', 1.0));
@@ -582,6 +708,7 @@ export function useShaz(apiKey: string, language: ShazLanguage = 'tr-TR', routin
           'Yanıtların sesli okunacak: kısa (çoğunlukla 1-2 cümle), doğal ve akıcı Türkçe konuş. Markdown, liste, emoji veya bağlantı kullanma.',
           'Kullanıcıya zaman zaman "efendim" diye hitap edebilirsin. Bilmediğin güncel bilgiler için uydurma; gerekirse web_search ile tarayıcıda aç.',
           'Bilgisayarda bir işlem istenirse (uygulama açma, arama, müzik, hatırlatma, not, dosya, kilit) ilgili aracı çağır ve sonucu tek cümleyle bildir.',
+          'Kullanıcı ekrandaki bir butona tıklamanı, bir yere yazı yazmanı, kaydırmanı, bir kontrolü göstermenini veya masaüstünü kontrol etmeni isterse önce inspect_screen ile ekranı ve kontrolleri gör, sonra desktop_click / desktop_type / desktop_press / desktop_scroll / point_to / show_numbers araçlarını kullan.',
           'Video, fragman, klip veya şarkı istenirse play_youtube ile Shaz’ın içinde oynat; açık videoyu video_control ile yönet. Haber, gündem veya "bugün ne oldu" sorulursa show_news çağır.',
           'Kullanıcı kendisiyle ilgili kalıcı bir bilgi paylaşırsa remember aracıyla kaydet.',
           `Şu an: ${when}.`,
@@ -592,6 +719,7 @@ export function useShaz(apiKey: string, language: ShazLanguage = 'tr-TR', routin
           'Your replies are spoken aloud: keep them short (usually 1-2 sentences) and natural. No markdown, lists, emoji or links.',
           'You may address the user as "sir". Do not invent current facts; use web_search to open the browser when needed.',
           'When asked to do something on the computer, call the matching tool and confirm in one sentence.',
+          'When asked to click, type, scroll, highlight a button, or control the desktop UI, call inspect_screen first to see the screen and control coordinates, then use desktop_click / desktop_type / desktop_press / desktop_scroll / point_to / show_numbers.',
           'For videos, trailers or songs use play_youtube (plays inside Shaz) and video_control for the open video. For news use show_news.',
           'When the user shares a lasting personal fact, save it with remember.',
           `Now: ${when}.`,
@@ -631,49 +759,73 @@ export function useShaz(apiKey: string, language: ShazLanguage = 'tr-TR', routin
     try {
       const system = await systemPrompt();
       const userContent: Content = { role: 'user', parts };
-      const contents = [...historyRef.current, userContent];
-      const result = await generate({
-        apiKey: key,
-        contents,
-        system,
-        tools: opts.tools === false ? undefined : TOOLS,
-        signal: controller.signal,
-      });
-      if (session !== sessionRef.current) return;
+      let loopContents: Content[] = [...historyRef.current, userContent];
+      let reply = '';
 
-      let reply = result.text;
-      if (result.functionCalls.length) {
-        const outputs: { name: string; result: string }[] = [];
+      for (let step = 0; step < 6; step++) {
+        const result = await generate({
+          apiKey: key,
+          contents: loopContents,
+          system,
+          tools: opts.tools === false ? undefined : TOOLS,
+          signal: controller.signal,
+        });
+        if (session !== sessionRef.current) return;
+
+        reply = result.text;
+        if (!result.functionCalls.length) break;
+
+        const outputs: { name: string; result: string; imageBase64?: string; needsConfirm?: boolean }[] = [];
         for (const call of result.functionCalls) {
           const out = await runTool(call.name, call.args, live.current.uiTools);
-          outputs.push({ name: call.name, result: out });
-          setConversation(prev => [...prev, { role: 'system', content: out }]);
+          outputs.push({ name: call.name, result: out.text, imageBase64: out.imageBase64, needsConfirm: out.needsConfirm });
+          if (call.name !== 'inspect_screen') {
+            setConversation(prev => [...prev, { role: 'system', content: out.text }]);
+          }
+          if (out.needsConfirm) {
+            setPendingDesktopConfirm(out.text);
+          }
         }
         if (session !== sessionRef.current) return;
+
+        const confirmItem = outputs.find(o => o.needsConfirm);
+        if (confirmItem) {
+          reply = confirmItem.result;
+          break;
+        }
+
         playShazSound('success');
 
-        // Action tools already return a ready-to-speak confirmation; only info tools need an extra LLM pass
         const news = outputs.find(o => o.name === 'show_news');
-        if (news && !outputs.some(o => INFO_TOOLS.has(o.name))) {
+        if (news && !outputs.some(o => INFO_TOOLS.has(o.name) || AGENT_TOOLS.has(o.name))) {
           reply = news.result;
-        } else if (outputs.some(o => INFO_TOOLS.has(o.name)) || (!reply && outputs.every(o => !o.result))) {
-          // Let the model phrase the result naturally (needed for notes / status)
-          const follow = await generate({
-            apiKey: key,
-            system,
-            signal: controller.signal,
-            contents: [
-              ...contents,
-              { role: 'model', parts: result.functionCalls.map(fc => ({ functionCall: fc })) },
-              { role: 'user', parts: outputs.map(o => ({ functionResponse: { name: o.name, response: { result: o.result } } })) },
-            ],
-          }).catch(() => null);
-          if (session !== sessionRef.current) return;
-          reply = follow?.text || reply || outputs.map(o => o.result).join(' ');
-        } else if (!reply) {
-          reply = outputs.map(o => o.result).filter(Boolean).join(' ');
+          break;
         }
+
+        const needsFollowUp =
+          outputs.some(o => INFO_TOOLS.has(o.name) || AGENT_TOOLS.has(o.name)) ||
+          (!reply && outputs.every(o => !o.result));
+
+        if (!needsFollowUp) {
+          if (!reply) reply = outputs.map(o => o.result).filter(Boolean).join(' ');
+          break;
+        }
+
+        const responseParts: Part[] = outputs.map(o => ({
+          functionResponse: { name: o.name, response: { result: o.result } },
+        }));
+        for (const o of outputs) {
+          if (o.imageBase64) {
+            responseParts.push({ inline_data: { mime_type: 'image/jpeg', data: o.imageBase64 } });
+          }
+        }
+        loopContents = [
+          ...loopContents,
+          { role: 'model', parts: result.functionCalls.map(fc => ({ functionCall: fc })) },
+          { role: 'user', parts: responseParts },
+        ];
       }
+      if (!reply) reply = tr ? 'İşlem tamamlandı.' : 'Done.';
 
       // Keep text-only history: small, and valid for every model
       const textParts = parts.filter(p => p.text);
@@ -907,6 +1059,9 @@ export function useShaz(apiKey: string, language: ShazLanguage = 'tr-TR', routin
 
     if (isStopCommand(text)) { stopVoiceChat(); backToWakeLoop(400); return; }
 
+    const request = woke ? rest : text;
+    if (await tryLocalDesktopRef.current(request, text, session)) return;
+
     const routine = findRoutine(live.current.routines, woke ? rest : text, woke && !rest);
     if (routine) { await runRoutine(routine, text, session); return; }
 
@@ -919,11 +1074,11 @@ export function useShaz(apiKey: string, language: ShazLanguage = 'tr-TR', routin
       await speakText(reply, session);
       return;
     }
-    const request = woke ? rest : text;
     await runTurn([{ text: request }], text, session);
   }, [clearError, flashNotice, focusAppWindow, haltAll, handleFailure, runRoutine, runTurn, showError, speakText, stopVoiceChat, tr, updateStatus]);
 
   startListeningRef.current = startListening;
+  const tryLocalDesktopRef = useRef<(raw: string, display: string, session: number) => Promise<boolean>>(async () => false);
 
   /** User tapped while listening: finish now and send what was said. */
   const stopListening = useCallback(() => {
@@ -933,16 +1088,90 @@ export function useShaz(apiKey: string, language: ShazLanguage = 'tr-TR', routin
 
   /* ---------------- public actions ---------------- */
 
+  const confirmDesktopAction = useCallback(async (allow: boolean) => {
+    setPendingDesktopConfirm(null);
+    const r = ipc();
+    if (!r) return;
+    const res = await r.invoke('desktop-confirm', { allow });
+    const msg = res?.message || (allow ? (tr ? 'Onaylandı.' : 'Confirmed.') : (tr ? 'İptal edildi.' : 'Cancelled.'));
+    setConversation(prev => [...prev, { role: 'model', content: msg }]);
+    setCurrentResponse(msg);
+    const session = sessionRef.current;
+    await speakText(msg, session);
+  }, [speakText, tr]);
+
+  const tryLocalDesktopCommand = useCallback(async (raw: string, display: string, session: number): Promise<boolean> => {
+    const r = ipc();
+    if (!r) return false;
+    const norm = raw.toLocaleLowerCase('tr-TR').replace(/[.,!?;:'"]/g, '').replace(/\s+/g, ' ').trim();
+
+    if (pendingDesktopConfirm) {
+      if (/^(onayla|evet|izin ver|tamam|devam|allow|yes|confirm|ok)$/.test(norm)) {
+        setConversation(prev => [...prev, { role: 'user', content: display }]);
+        await confirmDesktopAction(true);
+        return true;
+      }
+      if (/^(iptal|hayır|hayir|vazgeç|vazgec|cancel|no|deny)$/.test(norm)) {
+        setConversation(prev => [...prev, { role: 'user', content: display }]);
+        await confirmDesktopAction(false);
+        return true;
+      }
+    }
+
+    let res: { ok?: boolean; message?: string; needsConfirm?: boolean; description?: string } | null = null;
+    if (/^(numaraları göster|numaralari goster|numaraları aç|show numbers|show the numbers)$/.test(norm)) {
+      res = await r.invoke('desktop-show-numbers');
+    } else if (/^(numaraları gizle|numaralari gizle|numaraları kapat|hide numbers|hide the numbers)$/.test(norm)) {
+      res = await r.invoke('desktop-hide-numbers');
+    } else if (/^(aşağı kaydır|asagi kaydir|scroll down)$/.test(norm)) {
+      res = await r.invoke('desktop-scroll', { direction: 'down', amount: 5 });
+    } else if (/^(yukarı kaydır|yukari kaydir|scroll up)$/.test(norm)) {
+      res = await r.invoke('desktop-scroll', { direction: 'up', amount: 5 });
+    } else {
+      const numMatch = /^(?:(\d{1,2})(?:'?[ea]| numaraya| numarayı| numarayi| numaralı)? tıkla|tıkla (\d{1,2})|click (?:number )?(\d{1,2}))$/.exec(norm);
+      if (numMatch) {
+        const num = Number(numMatch[1] || numMatch[2] || numMatch[3]);
+        if (num >= 1 && num <= 48) {
+          res = await r.invoke('desktop-click', { number: num });
+        }
+      }
+    }
+
+    if (!res) return false;
+    setConversation(prev => [...prev, { role: 'user', content: display }]);
+    if (res.needsConfirm) {
+      setPendingDesktopConfirm(res.description || '');
+      const msg = res.description || '';
+      setConversation(prev => [...prev, { role: 'model', content: msg }]);
+      setCurrentResponse(msg);
+      await speakText(msg, session);
+      return true;
+    }
+    const msg = res.message || '';
+    if (msg) {
+      playShazSound('success');
+      setConversation(prev => [...prev, { role: 'model', content: msg }]);
+      setCurrentResponse(msg);
+      await speakText(msg, session);
+    } else {
+      afterSpeaking(session);
+    }
+    return true;
+  }, [afterSpeaking, confirmDesktopAction, pendingDesktopConfirm, speakText]);
+  tryLocalDesktopRef.current = tryLocalDesktopCommand;
+
   const sendTextMessage = useCallback(async (text: string) => {
     const t = text.trim();
     if (!t) return;
     if (isStopCommand(t)) { stopVoiceChat(); return; }
     const session = haltAll();
     const { woke, rest } = stripWakeWord(t);
+    const req = woke && rest ? rest : t;
+    if (await tryLocalDesktopCommand(req, t, session)) return;
     const routine = findRoutine(live.current.routines, woke ? rest : t, woke && !rest);
     if (routine) { await runRoutine(routine, t, session); return; }
-    await runTurn([{ text: woke && rest ? rest : t }], t, session);
-  }, [haltAll, runRoutine, runTurn, stopVoiceChat]);
+    await runTurn([{ text: req }], t, session);
+  }, [haltAll, runRoutine, runTurn, stopVoiceChat, tryLocalDesktopCommand]);
 
   const sendImageToGemini = useCallback(async (base64Image: string, promptText: string, display?: string) => {
     const session = haltAll();
@@ -1076,6 +1305,8 @@ export function useShaz(apiKey: string, language: ShazLanguage = 'tr-TR', routin
     errorMessage,
     errorKind,
     notice,
+    pendingDesktopConfirm,
+    confirmDesktopAction,
     isMuted,
     isAlwaysListening,
     toggleAlwaysListening,
