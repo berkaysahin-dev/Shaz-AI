@@ -39,13 +39,17 @@ public sealed class ControlInfo {
 
 public sealed class ActiveWindow {
   [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] static extern IntPtr GetTopWindow(IntPtr hWnd);
+  [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr hWnd, uint uCmd);
   [DllImport("user32.dll")] static extern int GetWindowThreadProcessId(IntPtr window, out int pid);
   [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
   [DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr window);
   [DllImport("user32.dll")] static extern bool IsIconic(IntPtr window);
+  [DllImport("user32.dll")] static extern int GetWindowTextLength(IntPtr window);
   [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
   [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr window, int flags);
   [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Pixel point);
+  [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr hwnd, int attr, out int val, int size);
   struct Pixel { public int x, y; }
 
   public string window;
@@ -67,13 +71,36 @@ public sealed class ActiveWindow {
     }
   }
 
+  static bool IsUsableWindow(IntPtr hwnd, int selfPid, out int pid) {
+    pid = 0;
+    if (hwnd == IntPtr.Zero) return false;
+    GetWindowThreadProcessId(hwnd, out pid);
+    if (pid <= 0 || pid == selfPid) return false;
+    if (!IsWindowVisible(hwnd) || !IsWindowEnabled(hwnd) || IsIconic(hwnd)) return false;
+    if (GetWindowTextLength(hwnd) == 0) return false;
+    int cloaked = 0;
+    if (DwmGetWindowAttribute(hwnd, 14, out cloaked, 4) == 0 && cloaked != 0) return false;
+    return true;
+  }
+
+  static IntPtr PickTargetWindow(int selfPid, out int ownerPid) {
+    IntPtr fg = GetForegroundWindow();
+    if (IsUsableWindow(fg, selfPid, out ownerPid)) return fg;
+    IntPtr cur = GetTopWindow(IntPtr.Zero);
+    for (int i = 0; i < 200 && cur != IntPtr.Zero; i++) {
+      if (IsUsableWindow(cur, selfPid, out ownerPid)) return cur;
+      cur = GetWindow(cur, 2 /* GW_HWNDNEXT */);
+    }
+    ownerPid = 0;
+    return IntPtr.Zero;
+  }
+
   public ActiveWindow(int self) {
     this.self = self;
-    if (SetThreadDpiAwarenessContext(new IntPtr(-4)) == IntPtr.Zero)
-      throw new InvalidOperationException();
-    handle = GetForegroundWindow();
-    GetWindowThreadProcessId(handle, out owner);
-    if (self <= 0 || owner == self || owner <= 0 || !Active()) throw new InvalidOperationException();
+    if (self <= 0) throw new InvalidOperationException();
+    SetThreadDpiAwarenessContext(new IntPtr(-4));
+    handle = PickTargetWindow(self, out owner);
+    if (handle == IntPtr.Zero || owner <= 0 || !Active()) throw new InvalidOperationException();
     root = AutomationElement.FromHandle(handle);
     if (root.Current.ProcessId == self || root.Current.IsPassword || root.Current.IsOffscreen)
       throw new InvalidOperationException();
@@ -89,7 +116,7 @@ public sealed class ActiveWindow {
 
   public bool Active() {
     int pid;
-    return handle != IntPtr.Zero && GetForegroundWindow() == handle &&
+    return handle != IntPtr.Zero &&
       GetWindowThreadProcessId(handle, out pid) != 0 && pid == owner &&
       IsWindowVisible(handle) && IsWindowEnabled(handle) && !IsIconic(handle);
   }
@@ -144,7 +171,7 @@ public sealed class ActiveWindow {
   }
 
   bool Done() {
-    return remaining <= 0 || timer.ElapsedMilliseconds >= 700 || controls.Count >= 96;
+    return remaining <= 0 || timer.ElapsedMilliseconds >= 1200 || controls.Count >= 96;
   }
 
   public void Walk() { Visit(root, 0); }
@@ -188,7 +215,7 @@ function snapshotWindows() {
       if (child?.exitCode === null) child.kill();
       resolve(val);
     };
-    const timer = setTimeout(() => finish(null), 2200);
+    const timer = setTimeout(() => finish(null), 4500);
     try {
       child = spawn(
         path.join(dir, 'powershell.exe'),
