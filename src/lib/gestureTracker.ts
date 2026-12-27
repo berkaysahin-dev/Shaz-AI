@@ -1,7 +1,7 @@
 // Turns a stream of palm positions into gestures. Pure logic (no camera, no MediaPipe)
 // so it can be tested with synthetic hand paths.
 
-export type Gesture = 'swipe-left' | 'swipe-right' | 'palm' | 'wave' | 'peace';
+export type Gesture = 'swipe-left' | 'swipe-right' | 'palm' | 'wave' | 'peace' | 'thumb-up' | 'thumb-down';
 
 export interface HandSample {
   /** Milliseconds, monotonic */
@@ -13,11 +13,13 @@ export interface HandSample {
   open: boolean;
   /** Two-finger victory/peace pose (index + middle up, ring + pinky curled) */
   peace?: boolean;
+  /** Thumb pointing clearly upward with all other fingers curled */
+  thumbUp?: boolean;
+  /** Thumb pointing clearly downward with all other fingers curled */
+  thumbDown?: boolean;
 }
 
 export const GESTURE_TUNING = {
-  // A swipe is a deliberate, fast sweep with an open hand, so moving the air pointer
-  // across the window does not count as one
   swipeWindowMs: 400,
   swipeMinDx: 0.3,
   waveWindowMs: 1300,
@@ -26,13 +28,13 @@ export const GESTURE_TUNING = {
   holdMs: 750,
   holdStill: 0.05,
   peaceHoldMs: 360,
+  thumbHoldMs: 420,
   cooldownMs: 1100,
   lostAfterMs: 260,
   rearmClosedMs: 300,
 };
 
 export class GestureTracker {
-  /** palm: report an open palm held still (off when the hand also drives a pointer) */
   private readonly opts: { palm?: boolean };
   constructor(opts: { palm?: boolean } = {}) { this.opts = opts; }
 
@@ -40,33 +42,36 @@ export class GestureTracker {
   private cooldownUntil = 0;
   private palmLatched = false;
   private peaceLatched = false;
+  private thumbLatched = false;
   private notOpenSince = 0;
   private notPeaceSince = 0;
+  private notThumbSince = 0;
   private lastSeen = 0;
   /** 0..1 progress of the current palm hold, for the UI ring */
   hold = 0;
   /** 0..1 progress of the current two-finger hold, for opening the radial hub */
   peaceProgress = 0;
+  /** 0..1 progress of thumb-up / thumb-down hold */
+  thumbProgress = 0;
 
-  /** Call when no hand is in the frame. */
   lost(t: number) {
     this.hold = 0;
     this.peaceProgress = 0;
+    this.thumbProgress = 0;
     if (t - this.lastSeen > GESTURE_TUNING.lostAfterMs) {
       this.history.length = 0;
       this.palmLatched = false;
       this.peaceLatched = false;
+      this.thumbLatched = false;
     }
   }
 
-  /** Feed one detection; returns a gesture when one completes. */
   push(s: HandSample): Gesture | null {
     const T = GESTURE_TUNING;
     this.lastSeen = s.t;
     this.history.push(s);
     while (this.history.length && s.t - this.history[0].t > T.waveWindowMs + 200) this.history.shift();
 
-    // A closed hand (or one that left the frame) re-arms the palm gesture
     if (!s.open) {
       if (!this.notOpenSince) this.notOpenSince = s.t;
       if (s.t - this.notOpenSince > T.rearmClosedMs) this.palmLatched = false;
@@ -77,16 +82,21 @@ export class GestureTracker {
       if (s.t - this.notPeaceSince > T.rearmClosedMs) this.peaceLatched = false;
     } else this.notPeaceSince = 0;
 
+    if (!s.thumbUp && !s.thumbDown) {
+      if (!this.notThumbSince) this.notThumbSince = s.t;
+      if (s.t - this.notThumbSince > T.rearmClosedMs) this.thumbLatched = false;
+    } else this.notThumbSince = 0;
+
     const g = this.detect(s.t);
     if (g) {
       this.cooldownUntil = s.t + T.cooldownMs;
       this.history.length = 0;
       this.hold = 0;
       this.peaceProgress = 0;
-      // An open hand resting after a swipe or wave must not also count as a palm:
-      // the palm re-arms only once the hand closes or leaves the frame
+      this.thumbProgress = 0;
       this.palmLatched = true;
       if (g === 'peace') this.peaceLatched = true;
+      if (g === 'thumb-up' || g === 'thumb-down') this.thumbLatched = true;
     }
     return g;
   }
@@ -97,6 +107,26 @@ export class GestureTracker {
     const cur = h[h.length - 1];
     this.hold = 0;
     this.peaceProgress = 0;
+    this.thumbProgress = 0;
+
+    // Thumbs-up / Thumbs-down hold (confirm / cancel / quick media)
+    if ((cur.thumbUp || cur.thumbDown) && !this.thumbLatched) {
+      const wantUp = !!cur.thumbUp;
+      const recent = h.filter(s => now - s.t <= T.thumbHoldMs);
+      const span = recent[recent.length - 1].t - recent[0].t;
+      const xs = recent.map(s => s.x), ys = recent.map(s => s.y);
+      const matched = recent.filter(s => (wantUp ? s.thumbUp : s.thumbDown)).length;
+      const still = recent.length >= 4
+        && matched >= recent.length * 0.8
+        && Math.max(...xs) - Math.min(...xs) < 0.09
+        && Math.max(...ys) - Math.min(...ys) < 0.09;
+      if (still) {
+        this.thumbProgress = Math.min(1, span / T.thumbHoldMs);
+        if (span >= T.thumbHoldMs * 0.9 && now >= this.cooldownUntil) {
+          return wantUp ? 'thumb-up' : 'thumb-down';
+        }
+      }
+    }
 
     // Two-finger peace pose held steadily: toggles the spatial quick wheel
     if (cur.peace && !this.peaceLatched) {

@@ -200,6 +200,50 @@ function ratioPointer(durationMs: number, path: RPath) {
   check('direct mirror mapping keeps cursor on fingertip', near(last.x, 0.62, 0.01) && near(last.y, 0.34, 0.01), JSON.stringify(last));
 }
 gestures('peace pose held toggles hub once', 1500, t => ({ x: 0.5, y: 0.5, open: false, peace: t > 200 && t < 900 }), ['peace'], false);
+gestures('thumb-up held triggers confirm gesture once', 1500, t => ({ x: 0.5, y: 0.5, open: false, thumbUp: t > 200 && t < 950 }), ['thumb-up'], false);
+gestures('thumb-down held triggers cancel gesture once', 1500, t => ({ x: 0.5, y: 0.5, open: false, thumbDown: t > 200 && t < 950 }), ['thumb-down'], false);
+{
+  // Fist clutch freezes cursor so user can reposition hand cleanly
+  const p = new HandPointer();
+  let frozenAt = { x: 0, y: 0 };
+  let movedDuringClutch = false;
+  for (let t = 0; t <= 1200; t += 33) {
+    const clutch = t >= 450 && t <= 950;
+    const x = clutch ? 0.5 + ((t - 450) / 500) * 0.25 : 0.5;
+    const s = p.update({ t, x, y: 0.45, closed: false, clutch });
+    if (t >= 400 && t < 450) frozenAt = { x: s.x, y: s.y };
+    if (s.clutched && Math.hypot(s.x - frozenAt.x, s.y - frozenAt.y) > 0.03) movedDuringClutch = true;
+  }
+  check('fist clutch freezes cursor during hand reposition', !movedDuringClutch, JSON.stringify(frozenAt));
+}
+{
+  // Middle-finger pinch emits a debounced right-click
+  const p = new HandPointer();
+  let rightClicks = 0;
+  for (let t = 0; t <= 1000; t += 33) {
+    const middleClosed = t > 420 && t < 680;
+    const s = p.update({ t, x: 0.5, y: 0.45, closed: false, middleClosed, ratio: 0.85 });
+    if (s.rightClick) rightClicks++;
+  }
+  check('middle-finger pinch triggers right-click once', rightClicks === 1, `${rightClicks} rightClicks`);
+}
+{
+  // Two deliberate pinches within doubleClickMs emit doubleClick
+  const p = new HandPointer();
+  let clicks = 0, doubles = 0;
+  for (let t = 0; t <= 1800; t += 33) {
+    const closed = (t > 400 && t < 520) || (t > 800 && t < 920);
+    const s = p.update({ t, x: 0.5, y: 0.45, closed, ratio: closed ? 0.14 : 0.85 });
+    if (s.click) clicks++;
+    if (s.doubleClick) doubles++;
+  }
+  check('two rapid pinches trigger double-click', clicks === 2 && doubles === 1, JSON.stringify({ clicks, doubles }));
+}
+{
+  // Custom calibrated comfort box maps user edges to full 0..1 window range
+  const mapped = mapToWindow(0.65, 0.55, 1, [0.35, 0.65], [0.25, 0.55]);
+  check('custom calibration box maps user corners to full screen', near(mapped.x, 1, 0.01) && near(mapped.y, 1, 0.01), JSON.stringify(mapped));
+}
 
 console.log(failed ? `${failed} FAILED` : 'ALL PASSED');
 process.exit(failed ? 1 : 0);

@@ -4,6 +4,9 @@ import { QRCodeSVG } from 'qrcode.react';
 import { Canvas } from '@react-three/fiber';
 import { Orb, type OrbMotion } from './components/Orb';
 import { OrbGalaxy } from './components/OrbGalaxy';
+import { OrbPlasma } from './components/OrbPlasma';
+import { CommandCenterModal } from './components/CommandCenterModal';
+import { HandSkeletonHud, AirVolumeDial, HandCalibrationOverlay } from './components/HandProOverlay';
 import { SpatialWheel, SpatialFilesPanel, GestureDock, type WheelMenu, type QuickFileItem } from './components/SpatialHub';
 import { RoutinesEditor, DEFAULT_ROUTINES } from './components/RoutinesEditor';
 import type { Routine } from './hooks/useShaz';
@@ -14,6 +17,7 @@ import { searchYouTube, type PlayerCommand, type YouTubeVideo } from './lib/yout
 import { loadNewsBrief, cachedBrief, categoryLabel, type NewsBrief, type NewsCategory, type NewsStory } from './lib/news';
 import { useCameraStream } from './hooks/useCameraStream';
 import { useHandGestures, useHandState, type Gesture, type HandStore } from './hooks/useHandGestures';
+import { invokeShaz, isElectronApp as checkElectronApp, onShaz, openExternalUrl, sendShaz } from './lib/ipc';
 
 // Viewport width, for the few layout decisions CSS can't make (animated panel width)
 function useViewportWidth() {
@@ -76,15 +80,17 @@ function Gauge({ value, label, detail }: { value: number; label: string; detail:
 }
 
 export function App() {
-  // Read persisted settings synchronously so the setup sheet never flashes on launch
+  // Read persisted settings synchronously; in Electron hydrate/migrate from Windows DPAPI safeStorage
   const [apiKey, setApiKey] = useState(() => localStorage.getItem('shaz_api_key') || '');
   const [language, setLanguage] = useState<ShazLanguage>(() => (localStorage.getItem('shaz_language') as ShazLanguage) || 'tr-TR');
-  const [showSettings, setShowSettings] = useState(() => !localStorage.getItem('shaz_api_key'));
+  const [showSettings, setShowSettings] = useState(() => !checkElectronApp() && !localStorage.getItem('shaz_api_key'));
   const [hasSavedKey, setHasSavedKey] = useState(() => !!localStorage.getItem('shaz_api_key'));
+  const savedKeyRef = useRef(apiKey);
   const [showQR, setShowQR] = useState(false);
   const [showCamera, setShowCamera] = useState(false);
   const [showNotes, setShowNotes] = useState(false);
   const [showRoutines, setShowRoutines] = useState(false);
+  const [showCommandCenter, setShowCommandCenter] = useState(false);
   // Custom commands ("Wake Up Shaz" → greet and open Brave, …), kept on this device
   const [routines, setRoutines] = useState<Routine[]>(() => {
     try {
@@ -97,8 +103,12 @@ export function App() {
     try { localStorage.setItem('shaz_routines', JSON.stringify(routines)); } catch { /* storage full */ }
   }, [routines]);
   // Orb look: the new galaxy, or the original ("classic") one kept as a fallback
-  const [orbStyle, setOrbStyleState] = useState<'galaxy' | 'classic'>(() => (localStorage.getItem('shaz_orb_style') === 'classic' ? 'classic' : 'galaxy'));
-  const setOrbStyle = (v: 'galaxy' | 'classic') => { setOrbStyleState(v); localStorage.setItem('shaz_orb_style', v); };
+  const [orbStyle, setOrbStyleState] = useState<'plasma' | 'galaxy' | 'classic'>(() => {
+    const saved = localStorage.getItem('shaz_orb_style');
+    if (saved === 'classic' || saved === 'galaxy' || saved === 'plasma') return saved;
+    return 'plasma';
+  });
+  const setOrbStyle = (v: 'plasma' | 'galaxy' | 'classic') => { setOrbStyleState(v); localStorage.setItem('shaz_orb_style', v); };
   const [showChat, setShowChat] = useState(() => window.innerWidth >= 1100);
   const [showSidebar, setShowSidebar] = useState(false);
   const [connTest, setConnTest] = useState<{ state: 'idle' | 'testing' | 'ok' | 'fail'; message: string }>({ state: 'idle', message: '' });
@@ -172,6 +182,25 @@ export function App() {
   const [quickFiles, setQuickFiles] = useState<QuickFileItem[]>([]);
   const [filesLoading, setFilesLoading] = useState(false);
   const [filesHandOffset, setFilesHandOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [osAirMouse, setOsAirMouse] = useState(false);
+  const [showSkeleton, setShowSkeletonState] = useState(() => localStorage.getItem('shaz_hand_skeleton') === 'true');
+  const setShowSkeleton = (v: boolean) => { setShowSkeletonState(v); localStorage.setItem('shaz_hand_skeleton', String(v)); };
+  const [showCalibration, setShowCalibration] = useState(false);
+  const [handBox, setHandBox] = useState<{ boxX: [number, number]; boxY: [number, number] } | null>(() => {
+    try {
+      const raw = localStorage.getItem('shaz_hand_box');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed?.boxX) && Array.isArray(parsed?.boxY)) return parsed;
+      }
+    } catch { /* ignore */ }
+    return null;
+  });
+  const [volDial, setVolDial] = useState<{ active: boolean; delta: number }>({ active: false, delta: 0 });
+  const volHideTimerRef = useRef<any>(null);
+  const osAirMouseRef = useRef(osAirMouse);
+  osAirMouseRef.current = osAirMouse;
+  const twoHandActionLockRef = useRef(0);
   const orbMotionRef = useRef<OrbMotion>({ rotX: 0, rotY: 0, scale: 1, dragging: false });
   const camera = useCameraStream(mirrorMode || gesturesOn || showCamera, language === 'tr-TR');
   const mirrorVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -195,6 +224,8 @@ export function App() {
     pendingDesktopConfirm,
     confirmDesktopAction,
     isMuted,
+    isLiveMode,
+    toggleLiveMode,
     isAlwaysListening,
     toggleAlwaysListening,
     voicePitch,
@@ -224,7 +255,72 @@ export function App() {
   statusRef.current = status;
   // Latest handlers for the mini menu buttons (kept in a ref so the IPC listeners stay registered once)
   const miniActions = useRef({ toggleMute: () => {}, analyzeScreen: () => {} });
-  const [appSettings, setAppSettings] = useState({ openAtLogin: true, miniBar: true, canAutoStart: false });
+  const [appSettings, setAppSettings] = useState<{
+    openAtLogin: boolean;
+    startupMode: 'mini' | 'tray' | 'full';
+    miniBar: boolean;
+    hideOnFullscreen: boolean;
+    unloadMainOnClose: boolean;
+    edgeSnap: boolean;
+    hudVoiceReply: boolean;
+    audioDucking: boolean;
+    contextAwareness: boolean;
+    aiProvider: 'auto' | 'gemini' | 'claude' | 'openai' | 'ollama';
+    claudeModel: string;
+    openaiModel: string;
+    ollamaUrl: string;
+    ollamaModel: string;
+    canAutoStart: boolean;
+    secretsEncrypted: boolean;
+    sqliteActive?: boolean;
+    version?: string;
+  }>({
+    openAtLogin: true,
+    startupMode: 'mini',
+    miniBar: true,
+    hideOnFullscreen: true,
+    unloadMainOnClose: false,
+    edgeSnap: true,
+    hudVoiceReply: true,
+    audioDucking: true,
+    contextAwareness: true,
+    aiProvider: 'auto',
+    claudeModel: 'claude-sonnet-4-5',
+    openaiModel: 'gpt-4o-mini',
+    ollamaUrl: 'http://127.0.0.1:11434',
+    ollamaModel: '',
+    canAutoStart: false,
+    secretsEncrypted: false,
+  });
+
+  // Hydrate encrypted Gemini API key from Electron DPAPI safeStorage (and migrate legacy localStorage once)
+  useEffect(() => {
+    if (!checkElectronApp()) return;
+    let alive = true;
+    void (async () => {
+      const stored = await invokeShaz<string>('get-secret', 'geminiApiKey').catch(() => '');
+      const legacy = (localStorage.getItem('shaz_api_key') || '').trim();
+      if (!alive) return;
+      if (stored && stored.trim()) {
+        savedKeyRef.current = stored.trim();
+        setApiKey(stored.trim());
+        setHasSavedKey(true);
+        setShowSettings(false);
+        if (legacy) localStorage.removeItem('shaz_api_key');
+      } else if (legacy) {
+        await invokeShaz('set-secret', { key: 'geminiApiKey', value: legacy }).catch(() => null);
+        localStorage.removeItem('shaz_api_key');
+        savedKeyRef.current = legacy;
+        setApiKey(legacy);
+        setHasSavedKey(true);
+        setShowSettings(false);
+      } else {
+        setHasSavedKey(false);
+        setShowSettings(true);
+      }
+    })();
+    return () => { alive = false; };
+  }, []);
 
   // Global Escape Key listener to stop voice chat & speech immediately
   useEffect(() => {
@@ -244,105 +340,86 @@ export function App() {
     box.scrollTo({ top: box.scrollHeight, behavior: 'smooth' });
   }, [conversation, currentResponse]);
 
-  // System stats: one steady 2s poll for the app's lifetime. This used to live in the
-  // effect below, which re-runs on every render and so fetched (and re-rendered) in a loop.
+  // System stats: one steady 2s poll for the app's lifetime.
   useEffect(() => {
-    if (typeof window === 'undefined' || !(window as any).require) return;
-    let ipcRenderer: any;
-    try {
-      ipcRenderer = (window as any).require('electron').ipcRenderer;
-    } catch {
-      return;
-    }
+    if (!checkElectronApp()) return;
     let alive = true;
     const fetchStats = async () => {
       try {
-        const stats = await ipcRenderer.invoke('get-system-stats');
+        const stats = await invokeShaz<any>('get-system-stats');
         if (alive && stats) setSystemStats(stats);
       } catch {}
     };
-    fetchStats();
+    void fetchStats();
     const interval = setInterval(fetchStats, 2000);
     return () => { alive = false; clearInterval(interval); };
   }, []);
 
   // IPC Event Listeners
   useEffect(() => {
-    if (typeof window !== 'undefined' && (window as any).require) {
-      try {
-        const { ipcRenderer } = (window as any).require('electron');
-        
-        const handleMobileCmd = (_event: any, data: any) => {
-          if (data && data.text) {
-            console.log('[Shaz Mobile Command Received]:', data.text);
-            sendTextMessage(data.text);
-          }
-        };
+    if (!checkElectronApp()) return;
 
-        const handleTriggerListening = () => {
-          console.log('[Shaz Global Hotkey Alt+Space Triggered]');
-          startListening();
-        };
-
-        const handleReminderTriggered = (_event: any, data: any) => {
-          console.log('[Shaz Reminder Triggered]:', data);
-        };
-
-        // Mic button on the desktop mini menu: talk / finish / stop without opening the window
-        const handleMiniListen = () => {
-          const s = statusRef.current;
-          if (s === 'listening') stopListening();
-          else if (s === 'speaking' || s === 'processing') stopVoiceChat();
-          else startListening();
-        };
-        const handleMiniStop = () => stopVoiceChat();
-        const handleMiniMute = () => miniActions.current.toggleMute();
-        const handleMiniScreen = () => miniActions.current.analyzeScreen();
-        const handleAppSettings = (_event: any, s: any) => setAppSettings(prev => ({ ...prev, ...s }));
-
-        ipcRenderer.on('mobile-command', handleMobileCmd);
-        ipcRenderer.on('trigger-voice-listening', handleTriggerListening);
-        ipcRenderer.on('reminder-triggered', handleReminderTriggered);
-        ipcRenderer.on('mini-listen', handleMiniListen);
-        ipcRenderer.on('mini-stop', handleMiniStop);
-        ipcRenderer.on('mini-mute', handleMiniMute);
-        ipcRenderer.on('mini-screen', handleMiniScreen);
-        ipcRenderer.on('app-settings-changed', handleAppSettings);
-
-        return () => {
-          ipcRenderer.removeListener('mobile-command', handleMobileCmd);
-          ipcRenderer.removeListener('trigger-voice-listening', handleTriggerListening);
-          ipcRenderer.removeListener('reminder-triggered', handleReminderTriggered);
-          ipcRenderer.removeListener('mini-listen', handleMiniListen);
-          ipcRenderer.removeListener('mini-stop', handleMiniStop);
-          ipcRenderer.removeListener('mini-mute', handleMiniMute);
-          ipcRenderer.removeListener('mini-screen', handleMiniScreen);
-          ipcRenderer.removeListener('app-settings-changed', handleAppSettings);
-        };
-      } catch (e) {
-        console.error('IPC Listener Error:', e);
+    const handleMobileCmd = (data: any) => {
+      if (data && data.text) {
+        console.log('[Shaz Mobile Command Received]:', data.text);
+        sendTextMessage(data.text);
       }
-    }
+    };
+
+    const handleTriggerListening = () => {
+      console.log('[Shaz Global Hotkey Triggered]');
+      startListening();
+    };
+
+    const handleReminderTriggered = (data: any) => {
+      console.log('[Shaz Reminder Triggered]:', data);
+    };
+
+    const handleMiniListen = () => {
+      const s = statusRef.current;
+      if (s === 'listening') stopListening();
+      else if (s === 'speaking' || s === 'processing') stopVoiceChat();
+      else startListening();
+    };
+    const handleMiniStop = () => stopVoiceChat();
+    const handleMiniMute = () => miniActions.current.toggleMute();
+    const handleMiniScreen = () => miniActions.current.analyzeScreen();
+    const handleAppSettings = (s: any) => setAppSettings(prev => ({ ...prev, ...s }));
+
+    const unsubs = [
+      onShaz('mobile-command', handleMobileCmd),
+      onShaz('trigger-voice-listening', handleTriggerListening),
+      onShaz('reminder-triggered', handleReminderTriggered),
+      onShaz('mini-listen', handleMiniListen),
+      onShaz('mini-stop', handleMiniStop),
+      onShaz('mini-mute', handleMiniMute),
+      onShaz('mini-screen', handleMiniScreen),
+      onShaz('app-settings-changed', handleAppSettings),
+      onShaz('airmouse-panic-off', () => {
+        setOsAirMouse(false);
+        setGestureToast(g => ({ label: language === 'tr-TR' ? 'OS Air-Mouse Kapatıldı' : 'OS Air-Mouse Off', n: (g?.n || 0) + 1 }));
+      }),
+    ];
+
+    return () => { unsubs.forEach(fn => fn()); };
   }, [sendTextMessage, startListening, stopListening, stopVoiceChat]);
 
-  // Background options owned by the main process (start with Windows, desktop mini menu)
+  // Background options owned by the main process (start with Windows, Dynamic Island HUD, fullscreen guard)
   useEffect(() => {
-    const r = (window as any).require?.('electron')?.ipcRenderer;
-    r?.invoke('get-app-settings').then((s: any) => s && setAppSettings(s)).catch(() => {});
+    if (!checkElectronApp()) return;
+    void invokeShaz<any>('get-app-settings').then((s) => s && setAppSettings(prev => ({ ...prev, ...s }))).catch(() => {});
   }, []);
 
-  const updateAppSettings = async (patch: Partial<{ openAtLogin: boolean; miniBar: boolean }>) => {
+  const updateAppSettings = async (patch: Partial<typeof appSettings>) => {
     setAppSettings(prev => ({ ...prev, ...patch }));
-    const r = (window as any).require?.('electron')?.ipcRenderer;
-    const s = await r?.invoke('set-app-settings', patch).catch(() => null);
-    if (s) setAppSettings(s);
+    const s = await invokeShaz<any>('set-app-settings', patch).catch(() => null);
+    if (s) setAppSettings(prev => ({ ...prev, ...s }));
   };
 
-  // Mirror Shaz's state to the desktop mini menu
+  // Mirror Shaz's state to the desktop Dynamic Island
   useEffect(() => {
-    const r = (window as any).require?.('electron')?.ipcRenderer;
-    if (!r) return;
-    r.send('shaz-state', {
+    if (!checkElectronApp()) return;
+    sendShaz('shaz-state', {
       status,
       text: status === 'listening' ? liveTranscript : status === 'speaking' ? currentResponse : status === 'error' ? errorTitle() : notice,
       wake: isAlwaysListening && !isMuted,
@@ -353,60 +430,56 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [status, liveTranscript, currentResponse, errorKind, notice, isAlwaysListening, isMuted, language]);
 
-  // Live level for the mini menu's waveform, at most ~12 times a second
+  // Live level for the mini HUD's waveform, at most ~12 times a second
   const lastLevelSent = useRef(0);
   useEffect(() => {
     if (status !== 'listening' && status !== 'speaking') return;
     const now = performance.now();
     if (now - lastLevelSent.current < 80) return;
     lastLevelSent.current = now;
-    (window as any).require?.('electron')?.ipcRenderer?.send('shaz-level', audioLevel);
+    sendShaz('shaz-level', audioLevel);
   }, [audioLevel, status]);
 
   const openExternalLink = (url: string) => {
-    if (typeof window !== 'undefined' && (window as any).require) {
-      try {
-        const { shell } = (window as any).require('electron');
-        shell.openExternal(url);
-        return;
-      } catch (e) {}
-    }
-    window.open(url, '_blank');
+    void openExternalUrl(url);
   };
 
-  const handleSaveSettings = () => {
-    setApiKey(apiKey.trim());
+  const handleSaveSettings = async () => {
+    const cleanKey = apiKey.trim();
+    setApiKey(cleanKey);
+    savedKeyRef.current = cleanKey;
     setConnTest({ state: 'idle', message: '' });
-    localStorage.setItem('shaz_api_key', apiKey.trim());
+    if (checkElectronApp()) {
+      await invokeShaz('set-secret', { key: 'geminiApiKey', value: cleanKey }).catch(() => null);
+      localStorage.removeItem('shaz_api_key');
+    } else {
+      localStorage.setItem('shaz_api_key', cleanKey);
+    }
     localStorage.setItem('shaz_language', language);
-    setHasSavedKey(!!apiKey.trim());
+    setHasSavedKey(!!cleanKey);
     setShowSettings(false);
   };
 
   // Dismiss settings without saving: restore what is persisted
   const handleCloseSettings = () => {
-    setApiKey(localStorage.getItem('shaz_api_key') || '');
+    setApiKey(checkElectronApp() ? savedKeyRef.current : (localStorage.getItem('shaz_api_key') || ''));
     setShowSettings(false);
   };
 
   const handleWindowControl = (action: string) => {
-    if (typeof window !== 'undefined' && (window as any).require) {
-      try {
-        const { ipcRenderer } = (window as any).require('electron');
-        ipcRenderer.send(`window-${action}`);
-      } catch (e) {
-        console.error('Electron not found');
-      }
+    if (checkElectronApp()) {
+      sendShaz(`window-${action}`);
     }
   };
 
   const handleOpenQR = async () => {
-    if (typeof window !== 'undefined' && (window as any).require) {
+    if (checkElectronApp()) {
       try {
-        const { ipcRenderer } = (window as any).require('electron');
-        const info = await ipcRenderer.invoke('get-qr-info');
-        setQrData(info);
-        setShowQR(true);
+        const info = await invokeShaz<any>('get-qr-info');
+        if (info) {
+          setQrData(info);
+          setShowQR(true);
+        }
       } catch (e) {
         console.error('IPC error', e);
       }
@@ -437,10 +510,9 @@ export function App() {
   };
 
   const handleAnalyzeScreen = async () => {
-    if (typeof window !== 'undefined' && (window as any).require) {
+    if (checkElectronApp()) {
       try {
-        const { ipcRenderer } = (window as any).require('electron');
-        const dataUrl = await ipcRenderer.invoke('capture-screen');
+        const dataUrl = await invokeShaz<string | null>('capture-screen');
         if (dataUrl) {
           const base64 = dataUrl.split(',')[1];
           sendImageToGemini(base64, t(
@@ -459,44 +531,40 @@ export function App() {
   miniActions.current = { toggleMute, analyzeScreen: handleAnalyzeScreen };
 
   const handleMediaControl = async (action: string) => {
-    if (typeof window !== 'undefined' && (window as any).require) {
+    if (checkElectronApp()) {
       try {
-        const { ipcRenderer } = (window as any).require('electron');
-        await ipcRenderer.invoke('execute-tool', { name: 'control_media', args: { action } });
-      } catch(e) {}
+        await invokeShaz('execute-tool', { name: 'control_media', args: { action } });
+      } catch {}
     }
   };
 
   const handleLoadNotes = async () => {
     setShowNotes(true);
-    if (typeof window !== 'undefined' && (window as any).require) {
+    if (checkElectronApp()) {
       try {
-        const { ipcRenderer } = (window as any).require('electron');
-        const notesJson = await ipcRenderer.invoke('execute-tool', { name: 'get_notes', args: {} });
+        const notesJson = await invokeShaz<string>('execute-tool', { name: 'get_notes', args: {} });
         if (notesJson) setNotes(JSON.parse(notesJson));
-      } catch(e) {}
+      } catch {}
     }
   };
 
   const handleAddNote = async () => {
     if (!newNoteText.trim()) return;
-    if (typeof window !== 'undefined' && (window as any).require) {
+    if (checkElectronApp()) {
       try {
-        const { ipcRenderer } = (window as any).require('electron');
-        await ipcRenderer.invoke('execute-tool', { name: 'save_note', args: { text: newNoteText } });
+        await invokeShaz('execute-tool', { name: 'save_note', args: { text: newNoteText } });
         setNewNoteText('');
-        handleLoadNotes();
-      } catch(e) {}
+        void handleLoadNotes();
+      } catch {}
     }
   };
 
   const handleDeleteNote = async (id: string) => {
-    if (typeof window !== 'undefined' && (window as any).require) {
+    if (checkElectronApp()) {
       try {
-        const { ipcRenderer } = (window as any).require('electron');
-        await ipcRenderer.invoke('execute-tool', { name: 'delete_note', args: { id } });
-        handleLoadNotes();
-      } catch(e) {}
+        await invokeShaz('execute-tool', { name: 'delete_note', args: { id } });
+        void handleLoadNotes();
+      } catch {}
     }
   };
 
@@ -681,11 +749,10 @@ export function App() {
   }, [gestureToast]);
 
   const loadQuickFiles = useCallback(async () => {
-    const r = (window as any).require?.('electron')?.ipcRenderer;
-    if (!r) return;
+    if (!checkElectronApp()) return;
     setFilesLoading(true);
     try {
-      const list = await r.invoke('list-quick-files');
+      const list = await invokeShaz<QuickFileItem[]>('list-quick-files');
       if (Array.isArray(list)) setQuickFiles(list);
     } catch { /* ignore */ } finally {
       setFilesLoading(false);
@@ -701,10 +768,9 @@ export function App() {
   }, [loadQuickFiles]);
 
   const handleOpenQuickFile = useCallback(async (file: QuickFileItem) => {
-    const r = (window as any).require?.('electron')?.ipcRenderer;
-    if (!r) return;
+    if (!checkElectronApp()) return;
     playShazSound('success');
-    const res = await r.invoke('open-quick-file', file.path).catch(() => ({ ok: false }));
+    const res = await invokeShaz<{ ok: boolean }>('open-quick-file', file.path).catch(() => ({ ok: false }));
     setGestureToast(g => ({ label: res?.ok ? file.name : (isTr ? 'Dosya açılamadı' : 'Could not open file'), n: (g?.n || 0) + 1 }));
     if (res?.ok) setFilesOpen(false);
   }, [isTr]);
@@ -744,7 +810,7 @@ export function App() {
     if (id.startsWith('app:')) {
       const appId = id.slice(4);
       setWheelOpen(false);
-      void (window as any).require?.('electron')?.ipcRenderer?.invoke('execute-tool', { name: 'open_app', args: { appName: appId } });
+      void invokeShaz('execute-tool', { name: 'open_app', args: { appName: appId } });
       setGestureToast(g => ({ label: appId.toUpperCase(), n: (g?.n || 0) + 1 }));
       return;
     }
@@ -765,6 +831,21 @@ export function App() {
       showGesture('closeVideo');
       return;
     }
+    if (id.startsWith('ws:')) {
+      const wsId = id.slice(3);
+      setWheelOpen(false);
+      void invokeShaz('workspace-activate', wsId).then((res: any) => {
+        if (res?.message) setGestureToast(g => ({ label: res.message, n: (g?.n || 0) + 1 }));
+      });
+      return;
+    }
+    if (id === 'os:tile') {
+      setWheelOpen(false);
+      void invokeShaz('os-tile-windows').then((res: any) => {
+        if (res?.message) setGestureToast(g => ({ label: res.message, n: (g?.n || 0) + 1 }));
+      });
+      return;
+    }
     if (id.startsWith('tool:')) {
       const tool = id.slice(5);
       setWheelOpen(false);
@@ -773,14 +854,49 @@ export function App() {
       else if (tool === 'chat') setShowChat(v => !v);
       else if (tool === 'routines') setShowRoutines(true);
       else if (tool === 'settings') setShowSettings(true);
+      else if (tool === 'live') toggleLiveMode();
+      else if (tool === 'commandCenter') setShowCommandCenter(true);
+      else if (tool === 'calibrate') setShowCalibration(true);
+      else if (tool === 'osAirMouse') {
+        setOsAirMouse(v => {
+          const next = !v;
+          setGestureToast(g => ({ label: next ? (isTr ? 'OS Air-Mouse Açık (Ctrl+Alt+H)' : 'OS Air-Mouse On (Ctrl+Alt+H)') : (isTr ? 'OS Air-Mouse Kapalı' : 'OS Air-Mouse Off'), n: (g?.n || 0) + 1 }));
+          return next;
+        });
+      }
       else if (tool === 'lock') {
-        void (window as any).require?.('electron')?.ipcRenderer?.invoke('execute-tool', { name: 'lock_screen', args: {} });
+        void invokeShaz('execute-tool', { name: 'lock_screen', args: {} });
       }
     }
-  }, [closeVideo, handleAnalyzeScreen, handleLoadNotes, handleMediaControl, loadQuickFiles, mirrorMode, openNews, sendVideo, setMirrorMode, startListening, stopListening, stopVoiceChat, uiTools, video]);
+  }, [closeVideo, handleAnalyzeScreen, handleLoadNotes, handleMediaControl, isTr, loadQuickFiles, mirrorMode, openNews, sendVideo, setMirrorMode, startListening, stopListening, stopVoiceChat, toggleLiveMode, uiTools, video]);
 
   const handleGesture = (g: Gesture) => {
     playShazSound('tap');
+    if (g === 'thumb-up') {
+      if (pendingDesktopConfirm) {
+        void confirmDesktopAction(true);
+        setGestureToast(t0 => ({ label: isTr ? 'Onaylandı' : 'Confirmed', n: (t0?.n || 0) + 1 }));
+        return;
+      }
+      void handleMediaControl('playpause');
+      setGestureToast(t0 => ({ label: isTr ? 'Oynat / Duraklat' : 'Play / Pause', n: (t0?.n || 0) + 1 }));
+      return;
+    }
+    if (g === 'thumb-down') {
+      if (pendingDesktopConfirm) {
+        void confirmDesktopAction(false);
+        setGestureToast(t0 => ({ label: isTr ? 'İptal Edildi' : 'Cancelled', n: (t0?.n || 0) + 1 }));
+        return;
+      }
+      if (status === 'speaking' || status === 'processing' || status === 'listening') {
+        stopVoiceChat();
+        showGesture('stop');
+      } else {
+        void handleMediaControl('mute');
+        setGestureToast(t0 => ({ label: isTr ? 'Sessiz' : 'Mute', n: (t0?.n || 0) + 1 }));
+      }
+      return;
+    }
     if (g === 'peace') {
       setWheelOpen((prev) => {
         const next = !prev;
@@ -791,6 +907,11 @@ export function App() {
       return;
     }
     if (g === 'wave') {
+      if (osAirMouseRef.current) {
+        setOsAirMouse(false);
+        setGestureToast(t0 => ({ label: isTr ? 'OS Air-Mouse Kapalı' : 'OS Air-Mouse Off', n: (t0?.n || 0) + 1 }));
+        return;
+      }
       if (wheelOpen) { setWheelOpen(false); showGesture('wheelClose'); return; }
       if (filesOpen) { setFilesOpen(false); showGesture('filesClose'); return; }
       if (video) { closeVideo(); showGesture('closeVideo'); return; }
@@ -798,9 +919,14 @@ export function App() {
       if (status === 'speaking' || status === 'processing' || status === 'listening') { stopVoiceChat(); showGesture('stop'); }
       return;
     }
-    const forward = g === 'swipe-left'; // like paging on a phone: swipe left for the next one
+    const forward = g === 'swipe-left';
+    if (osAirMouseRef.current && (g === 'swipe-left' || g === 'swipe-right')) {
+      void invokeShaz('airmouse-desktop-switch', forward ? 'right' : 'left');
+      setGestureToast(t0 => ({ label: forward ? (isTr ? 'Sonraki Masaüstü' : 'Next Desktop') : (isTr ? 'Önceki Masaüstü' : 'Prev Desktop'), n: (t0?.n || 0) + 1 }));
+      return;
+    }
     if (wheelOpen) {
-      const order: WheelMenu[] = ['root', 'apps', 'media', 'tools'];
+      const order: WheelMenu[] = ['root', 'workspaces', 'apps', 'media', 'tools'];
       const cur = order.indexOf(wheelMenu);
       setWheelMenu(order[(cur + (forward ? 1 : -1) + order.length) % order.length]);
       return;
@@ -831,6 +957,10 @@ export function App() {
   // Direct manipulation via pinch-drag (move floating panels, spin the 3D orb, or scroll lists)
   const handDragRef = useRef<{ mode: 'orb' | 'video' | 'files' | 'scroll' | null; el: HTMLElement | null }>({ mode: null, el: null });
   const handleHandDragStart = (x: number, y: number) => {
+    if (osAirMouseRef.current) {
+      sendShaz('airmouse-drag-state', { down: true, button: 'left' });
+      return;
+    }
     const px = x * window.innerWidth;
     const py = y * window.innerHeight;
     const el = document.elementFromPoint(px, py) as HTMLElement | null;
@@ -855,6 +985,7 @@ export function App() {
     }
   };
   const handleHandDragMove = (dx: number, dy: number) => {
+    if (osAirMouseRef.current) return;
     const d = handDragRef.current;
     if (!d.mode) return;
     if (d.mode === 'orb') {
@@ -876,10 +1007,29 @@ export function App() {
     }
   };
   const handleHandDragEnd = () => {
+    if (osAirMouseRef.current) {
+      sendShaz('airmouse-drag-state', { down: false, button: 'left' });
+      return;
+    }
     orbMotionRef.current.dragging = false;
     handDragRef.current = { mode: null, el: null };
   };
   const handleHandZoom = (factor: number) => {
+    if (osAirMouseRef.current) {
+      const now = performance.now();
+      if (now - twoHandActionLockRef.current > 1400) {
+        if (factor > 1.14) {
+          twoHandActionLockRef.current = now;
+          void invokeShaz('airmouse-maximize');
+          setGestureToast(t0 => ({ label: isTr ? 'Pencere Büyütüldü' : 'Window Maximized', n: (t0?.n || 0) + 1 }));
+        } else if (factor < 0.86) {
+          twoHandActionLockRef.current = now;
+          void invokeShaz('os-tile-windows');
+          setGestureToast(t0 => ({ label: isTr ? 'Pencereler Hizalandı' : 'Windows Tiled', n: (t0?.n || 0) + 1 }));
+        }
+      }
+      return;
+    }
     if (video) {
       setVideoHandOffset(v => ({ ...v, scale: Math.max(0.75, Math.min(1.32, v.scale * factor)) }));
     } else {
@@ -887,9 +1037,41 @@ export function App() {
     }
   };
 
+  const handleHandPointerMove = (x: number, y: number, paused: boolean) => {
+    if (osAirMouseRef.current && !paused) {
+      sendShaz('airmouse-move', { x, y });
+    }
+  };
+
+  const handleHandScroll = (dy: number) => {
+    if (osAirMouseRef.current) {
+      sendShaz('airmouse-scroll', { delta: Math.round(dy * 900) });
+      return;
+    }
+    const scroller = document.querySelector('.np-list, .chat-messages, .sf-list, .modal-content') as HTMLElement | null;
+    if (scroller) scroller.scrollTop += dy * window.innerHeight * 1.4;
+  };
+
+  const handleVolumeDial = (deltaSteps: number, active: boolean) => {
+    clearTimeout(volHideTimerRef.current);
+    if (deltaSteps !== 0) {
+      sendShaz('airmouse-volume', { steps: deltaSteps });
+    }
+    if (active) {
+      setVolDial(v => ({ active: true, delta: v.active ? v.delta + deltaSteps : deltaSteps }));
+    } else {
+      volHideTimerRef.current = setTimeout(() => setVolDial({ active: false, delta: 0 }), 700);
+    }
+  };
+
   // Closing the fingers presses whatever is under the air pointer, like a mouse click
   const [clickFx, setClickFx] = useState<{ x: number; y: number; n: number } | null>(null);
   const handleHandClick = (x: number, y: number) => {
+    if (osAirMouseRef.current) {
+      playShazSound('tap');
+      void invokeShaz('airmouse-click', { button: 'left', count: 1 });
+      return;
+    }
     setClickFx(f => ({ x, y, n: (f?.n || 0) + 1 }));
     const target = handTargetAt(x, y);
     if (!target) return;
@@ -917,10 +1099,8 @@ export function App() {
       return;
     }
     const rect = target.getBoundingClientRect();
-    const rawX = x * window.innerWidth;
-    const rawY = y * window.innerHeight;
-    const cx = rect.width > 2 ? Math.max(rect.left + 1, Math.min(rect.right - 1, rawX)) : rawX;
-    const cy = rect.height > 2 ? Math.max(rect.top + 1, Math.min(rect.bottom - 1, rawY)) : rawY;
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
     const mOpts = { bubbles: true, cancelable: true, clientX: cx, clientY: cy, view: window, button: 0, detail: 1 } as const;
     const pOpts = { ...mOpts, pointerId: 1, isPrimary: true, pointerType: 'mouse' } as const;
     target.dispatchEvent(new PointerEvent('pointerdown', { ...pOpts, buttons: 1 }));
@@ -929,18 +1109,51 @@ export function App() {
     target.dispatchEvent(new MouseEvent('mouseup', { ...mOpts, buttons: 0 }));
     target.click();
   };
+
+  const handleHandDoubleClick = (x: number, y: number) => {
+    if (osAirMouseRef.current) {
+      playShazSound('tap');
+      void invokeShaz('airmouse-click', { button: 'left', count: 2 });
+      return;
+    }
+    handleHandClick(x, y);
+  };
+
+  const handleHandRightClick = (_x: number, _y: number) => {
+    playShazSound('tap');
+    if (osAirMouseRef.current) {
+      void invokeShaz('airmouse-click', { button: 'right', count: 1 });
+      setGestureToast(t0 => ({ label: isTr ? 'Sağ Tık' : 'Right Click', n: (t0?.n || 0) + 1 }));
+      return;
+    }
+    // Inside Shaz UI: middle-finger pinch toggles the Quick Control Wheel right away
+    setWheelOpen((prev) => {
+      const next = !prev;
+      if (next) setWheelMenu('root');
+      return next;
+    });
+  };
+
   const gestures = useHandGestures({
     enabled: gesturesOn,
     stream: camera.stream,
-    direct: mirrorMode,
+    direct: mirrorMode && !osAirMouse,
     pointerSpeed,
     pointerSensitivity,
+    boxX: handBox?.boxX,
+    boxY: handBox?.boxY,
+    showSkeleton,
     tr: isTr,
     onGesture: handleGesture,
     onClick: handleHandClick,
+    onDoubleClick: handleHandDoubleClick,
+    onRightClick: handleHandRightClick,
+    onPointerMove: handleHandPointerMove,
     onDragStart: handleHandDragStart,
     onDragMove: handleHandDragMove,
     onDragEnd: handleHandDragEnd,
+    onScroll: handleHandScroll,
+    onVolumeDial: handleVolumeDial,
     onZoom: handleHandZoom,
   });
 
@@ -1154,6 +1367,17 @@ export function App() {
               <span className="row-label">{t('El Hareketleri', 'Hand Gestures')}</span>
               {gesturesOn && <span className="live-dot" />}
             </button>
+            <button className={`nav-row tool ${isLiveMode ? 'active' : ''}`} onClick={() => { closeDrawer(); toggleLiveMode(); }}>
+              <span className="tool-icon green"><ToolGlyph.bolt /></span>
+              <span className="row-label">{t('Canlı Ses (Live)', 'Live Voice')}</span>
+              {isLiveMode && <span className="live-dot" />}
+            </button>
+            {isElectronApp && (
+              <button className={`nav-row tool ${showCommandCenter ? 'active' : ''}`} onClick={() => { closeDrawer(); setShowCommandCenter(true); }}>
+                <span className="tool-icon purple"><ToolGlyph.gear /></span>
+                <span className="row-label">{t('Komuta Merkezi v3', 'Command Center v3')}</span>
+              </button>
+            )}
             <button className={`nav-row tool ${showNotes ? 'active' : ''}`} onClick={() => { closeDrawer(); handleLoadNotes(); }}>
               <span className="tool-icon yellow"><ToolGlyph.note /></span>
               <span className="row-label">{t('Notlar', 'Notes')}</span>
@@ -1306,9 +1530,11 @@ export function App() {
                 <pointLight position={[10, 10, 10]} intensity={1.5} color="#00f0ff" />
                 <pointLight position={[-10, -10, -10]} intensity={0.8} color="#ff007f" />
                 <pointLight position={[0, 0, 5]} intensity={0.5} />
-                {orbStyle === 'galaxy'
-                  ? <OrbGalaxy status={status} audioLevel={audioLevel} motionRef={orbMotionRef} />
-                  : <Orb status={status} audioLevel={audioLevel} motionRef={orbMotionRef} />}
+                {orbStyle === 'plasma'
+                  ? <OrbPlasma status={status} audioLevel={audioLevel} motionRef={orbMotionRef} />
+                  : orbStyle === 'galaxy'
+                    ? <OrbGalaxy status={status} audioLevel={audioLevel} motionRef={orbMotionRef} />
+                    : <Orb status={status} audioLevel={audioLevel} motionRef={orbMotionRef} />}
               </Canvas>
             </motion.div>
 
@@ -1456,10 +1682,13 @@ export function App() {
           <SpatialWheel
             open={wheelOpen}
             menu={wheelMenu}
+            store={gestures.store}
             onMenu={setWheelMenu}
             onAction={handleWheelAction}
             onClose={() => setWheelOpen(false)}
             mirrorMode={mirrorMode}
+            osAirMouse={osAirMouse}
+            isLiveMode={isLiveMode}
             isListening={isActive}
             tr={isTr}
           />
@@ -1474,13 +1703,18 @@ export function App() {
               wheelOpen={wheelOpen}
               filesOpen={filesOpen}
               mirrorMode={mirrorMode}
+              osAirMouse={osAirMouse}
+              showSkeleton={showSkeleton}
               isActive={isActive}
               onToggleListen={handleOrbClick}
               onToggleWheel={() => { setWheelMenu('root'); setWheelOpen(v => !v); }}
+              onToggleOsAirMouse={isElectronApp ? () => setOsAirMouse(v => !v) : undefined}
+              onToggleSkeleton={() => setShowSkeleton(!showSkeleton)}
+              onOpenCalibration={() => setShowCalibration(true)}
               onOpenMenu={(m) => { setWheelMenu(m); setWheelOpen(true); }}
               onToggleFiles={toggleFilesPanel}
               onToggleMirror={() => setMirrorMode(!mirrorMode)}
-              onDisableGestures={() => { setGesturesOn(false); setWheelOpen(false); setFilesOpen(false); }}
+              onDisableGestures={() => { setGesturesOn(false); setOsAirMouse(false); setWheelOpen(false); setFilesOpen(false); }}
               tr={isTr}
             />
           )}
@@ -1598,7 +1832,33 @@ export function App() {
         </AnimatePresence>
       </div>
 
-      {gesturesOn && gestures.ready && <HandCursor store={gestures.store} clickFx={clickFx} />}
+      {gesturesOn && gestures.ready && !osAirMouse && (
+        <HandCursor store={gestures.store} clickFx={clickFx} osAirMouse={osAirMouse} />
+      )}
+      {gesturesOn && gestures.ready && (
+        <>
+          <HandSkeletonHud store={gestures.store} visible={showSkeleton} osAirMouse={osAirMouse} tr={isTr} />
+          <AirVolumeDial active={volDial.active} deltaAccum={volDial.delta} tr={isTr} />
+          <HandCalibrationOverlay
+            open={showCalibration}
+            store={gestures.store}
+            onComplete={(boxX, boxY) => {
+              const next = { boxX, boxY };
+              setHandBox(next);
+              localStorage.setItem('shaz_hand_box', JSON.stringify(next));
+              setShowCalibration(false);
+              setGestureToast(g => ({ label: isTr ? 'Kalibrasyon Kaydedildi' : 'Calibration Saved', n: (g?.n || 0) + 1 }));
+            }}
+            onReset={() => {
+              setHandBox(null);
+              localStorage.removeItem('shaz_hand_box');
+              setGestureToast(g => ({ label: isTr ? 'Varsayılan Alan' : 'Default Area', n: (g?.n || 0) + 1 }));
+            }}
+            onClose={() => setShowCalibration(false)}
+            tr={isTr}
+          />
+        </>
+      )}
 
       {/* Notes */}
       <Sheet open={showNotes} onClose={() => setShowNotes(false)} width={480}>
@@ -1683,6 +1943,15 @@ export function App() {
         </div>
       </Sheet>
 
+      <CommandCenterModal
+        open={showCommandCenter}
+        onClose={() => setShowCommandCenter(false)}
+        language={language}
+        appSettings={appSettings}
+        onUpdateSettings={(patch) => void updateAppSettings(patch)}
+        onAskShaz={(text) => sendTextMessage(text)}
+      />
+
       {/* Custom commands */}
       <Sheet open={showRoutines} onClose={() => setShowRoutines(false)} width={560}>
         <div className="sheet-header">
@@ -1733,7 +2002,9 @@ export function App() {
         </div>
         <div className="group-footnote conn-row">
           <span>
-            {t('Anahtar yalnızca bu cihazda saklanır.', 'The key is stored only on this device.')}{' '}
+            {appSettings.secretsEncrypted
+              ? t('Anahtar Windows DPAPI ile şifrelenerek yalnızca bu cihazda saklanır.', 'Key is encrypted via Windows DPAPI on this device only.')
+              : t('Anahtar yalnızca bu cihazda saklanır.', 'The key is stored only on this device.')}{' '}
             <button className="link-btn" onClick={() => openExternalLink('https://aistudio.google.com/apikey')}>
               {t('Anahtar al', 'Get a key')}
             </button>
@@ -1765,8 +2036,12 @@ export function App() {
             <Segmented
               id="orb"
               value={orbStyle}
-              onChange={(v) => setOrbStyle(v as 'galaxy' | 'classic')}
-              options={[{ value: 'galaxy', label: t('Galaksi', 'Galaxy') }, { value: 'classic', label: t('Klasik', 'Classic') }]}
+              onChange={(v) => setOrbStyle(v as 'plasma' | 'galaxy' | 'classic')}
+              options={[
+                { value: 'plasma', label: t('Plazma', 'Plasma') },
+                { value: 'galaxy', label: t('Galaksi', 'Galaxy') },
+                { value: 'classic', label: t('Klasik', 'Classic') },
+              ]}
             />
           </div>
         </div>
@@ -1787,7 +2062,7 @@ export function App() {
           {t('Örn. “Wake Up Shaz” dediğinizde “Merhaba efendim, hoş geldiniz” deyip Brave’i açsın.', 'E.g. when you say “Wake Up Shaz”, greet you and open Brave.')}
         </div>
 
-        <div className="group-label" style={{ marginTop: 16 }}>{t('Arka Plan', 'Background')}</div>
+        <div className="group-label" style={{ marginTop: 16 }}>{t('Arka Plan & Başlangıç', 'Background & Startup')}</div>
         <div className="group">
           <div className="group-row">
             <span>{t('“Wake Up Shaz” ile uyandır', 'Wake with “Wake Up Shaz”')}</span>
@@ -1796,7 +2071,12 @@ export function App() {
           {isElectronApp && (
             <>
               <div className="group-row">
-                <span>{t('Bilgisayar açılınca başlat', 'Start with Windows')}</span>
+                <span>
+                  {t('Bilgisayar açılınca başlat', 'Start with Windows')}
+                  <span className="row-sub">
+                    {t('Oturum açıldığında otomatik çalışır', 'Starts automatically at logon')}
+                  </span>
+                </span>
                 <Switch
                   checked={appSettings.openAtLogin}
                   onChange={() => updateAppSettings({ openAtLogin: !appSettings.openAtLogin })}
@@ -1805,16 +2085,65 @@ export function App() {
                 />
               </div>
               <div className="group-row">
-                <span>{t('Masaüstü mini menü', 'Desktop mini menu')}</span>
-                <Switch checked={appSettings.miniBar} onChange={() => updateAppSettings({ miniBar: !appSettings.miniBar })} label={t('Masaüstü mini menü', 'Desktop mini menu')} />
+                <span>{t('Başlangıç modu', 'Startup mode')}</span>
+                <Segmented
+                  id="startupMode"
+                  value={appSettings.startupMode}
+                  onChange={(v) => updateAppSettings({ startupMode: v as 'mini' | 'tray' | 'full' })}
+                  options={[
+                    { value: 'mini', label: t('Küçük HUD', 'Mini HUD') },
+                    { value: 'tray', label: t('Tepsi', 'Tray') },
+                    { value: 'full', label: t('Tam Ekran', 'Full') },
+                  ]}
+                />
+              </div>
+              <div className="group-row">
+                <span>{t('Dynamic Island Mini HUD', 'Dynamic Island Mini HUD')}</span>
+                <Switch checked={appSettings.miniBar} onChange={() => updateAppSettings({ miniBar: !appSettings.miniBar })} label={t('Dynamic Island Mini HUD', 'Dynamic Island Mini HUD')} />
+              </div>
+              <div className="group-row">
+                <span>{t('Tam ekran oyun/videoda gizle', 'Hide on fullscreen games/video')}</span>
+                <Switch checked={appSettings.hideOnFullscreen} onChange={() => updateAppSettings({ hideOnFullscreen: !appSettings.hideOnFullscreen })} label={t('Tam ekran oyun/videoda gizle', 'Hide on fullscreen games/video')} />
+              </div>
+              <div className="group-row">
+                <span>{t('Kenara yapıştır (Edge Snap)', 'Snap to screen edges')}</span>
+                <Switch checked={appSettings.edgeSnap} onChange={() => updateAppSettings({ edgeSnap: !appSettings.edgeSnap })} label={t('Kenara yapıştır (Edge Snap)', 'Snap to screen edges')} />
+              </div>
+              <div className="group-row">
+                <span>
+                  {t('Kapatınca 3D belleği boşalt', 'Unload 3D window on close')}
+                  <span className="row-sub">{t('Ultra hafif RAM/GPU modu', 'Ultra-low RAM/GPU background mode')}</span>
+                </span>
+                <Switch checked={appSettings.unloadMainOnClose} onChange={() => updateAppSettings({ unloadMainOnClose: !appSettings.unloadMainOnClose })} label={t('Kapatınca 3D belleği boşalt', 'Unload 3D window on close')} />
+              </div>
+              <div className="group-row">
+                <span>
+                  {t('Akıllı ses kısma (Audio Ducking)', 'Smart Audio Ducking')}
+                  <span className="row-sub">{t('Shaz dinlerken/konuşurken arka plan sesini kısar', 'Lowers background media volume while speaking/listening')}</span>
+                </span>
+                <Switch checked={appSettings.audioDucking} onChange={() => updateAppSettings({ audioDucking: !appSettings.audioDucking })} label={t('Akıllı ses kısma', 'Audio Ducking')} />
+              </div>
+              <div className="group-row">
+                <span>
+                  {t('Bağlam farkındalığı (Aktif Pencere & Pano)', 'Context awareness (Active Window & Clipboard)')}
+                </span>
+                <Switch checked={appSettings.contextAwareness} onChange={() => updateAppSettings({ contextAwareness: !appSettings.contextAwareness })} label={t('Bağlam farkındalığı', 'Context awareness')} />
+              </div>
+              <div className="group-row">
+                <span>
+                  {t('AI Beyinler, MCP, Hafıza & Çalışma Modları', 'AI Providers, MCP, Memory & Workspaces')}
+                </span>
+                <button className="btn btn-secondary btn-sm" onClick={() => { setShowSettings(false); setShowCommandCenter(true); }}>
+                  {t('Komuta Merkezi', 'Command Center')}
+                </button>
               </div>
             </>
           )}
         </div>
         <div className="group-footnote">
           {t(
-            'Pencereyi kapatınca Shaz tepside çalışmaya devam eder; “Wake Up Shaz” dediğinizde açılır. Arka planda yalnızca kısa konuşmalar uyanma kelimesi için Gemini’ye gönderilir.',
-            'Closing the window keeps Shaz in the tray; say “Wake Up Shaz” to bring it back. In the background only short utterances are sent to Gemini to check for the wake word.'
+            'Küçük HUD modunda PC açıldığında ağır 3D ekran yüklenmez; Alt+Space ile Dynamic Island’ı açıp doğrudan yazabilir, konuşabilir veya ekranı analiz ettirebilirsiniz.',
+            'In Mini HUD mode the heavy 3D window stays unloaded on boot; press Alt+Space anytime to expand Dynamic Island for text, voice, or screen vision.'
           )}
         </div>
 
@@ -1968,28 +2297,55 @@ function handTargetAt(x: number, y: number): HTMLElement | null {
  * Air pointer drawn over the whole window. It highlights what it is over and
  * shows a press ring while the fingers are closed.
  */
-function HandCursor({ store, clickFx }: { store: HandStore; clickFx: { x: number; y: number; n: number } | null }) {
+function HandCursor({ store, clickFx, osAirMouse }: { store: HandStore; clickFx: { x: number; y: number; n: number } | null; osAirMouse?: boolean }) {
   const hand = useHandState(store);
   const hovered = useRef<HTMLElement | null>(null);
+  const [snapTarget, setSnapTarget] = useState<{ cx: number; cy: number } | null>(null);
 
-  // Hover highlight on the control under the pointer, like a mouse
+  // VisionOS-style magnetic hover & subtle center attraction
   useEffect(() => {
-    const next = hand.visible ? handTargetAt(hand.x, hand.y) : null;
-    if (next === hovered.current) return;
-    hovered.current?.classList.remove('hand-hover');
-    next?.classList.add('hand-hover');
-    hovered.current = next;
-  }, [hand.visible, hand.x, hand.y]);
+    const next = hand.visible && !hand.clutched ? handTargetAt(hand.x, hand.y) : null;
+    if (next !== hovered.current) {
+      hovered.current?.classList.remove('hand-hover');
+      next?.classList.add('hand-hover');
+      hovered.current = next;
+    }
+    if (next && !hand.dragging) {
+      const b = next.getBoundingClientRect();
+      // Magnetically attract only compact controls (buttons, pills, wheel nodes) — never giant panels
+      if (b.width <= 260 && b.height <= 120) {
+        setSnapTarget({ cx: b.left + b.width / 2, cy: b.top + b.height / 2 });
+        return;
+      }
+    }
+    setSnapTarget(null);
+  }, [hand.visible, hand.x, hand.y, hand.clutched, hand.dragging]);
   useEffect(() => () => { hovered.current?.classList.remove('hand-hover'); }, []);
+
+  const rawPx = hand.x * window.innerWidth;
+  const rawPy = hand.y * window.innerHeight;
+  const drawX = snapTarget ? rawPx + (snapTarget.cx - rawPx) * 0.42 : rawPx;
+  const drawY = snapTarget ? rawPy + (snapTarget.cy - rawPy) * 0.42 : rawPy;
+
+  const modeTag = hand.clutched
+    ? 'CLUTCH'
+    : hand.mode === 'volume'
+      ? 'VOL'
+      : hand.mode === 'scroll'
+        ? 'SCROLL'
+        : hand.mode === 'right'
+          ? 'R-CLICK'
+          : osAirMouse
+            ? 'OS'
+            : '';
 
   return (
     <>
       {hand.visible && (
         <span
-          className={`hand-cursor ${hand.pressed ? 'pressed' : ''} ${hand.dragging ? 'dragging' : ''} ${hovered.current ? 'over' : ''}`}
+          className={`hand-cursor ${hand.pressed ? 'pressed' : ''} ${hand.dragging ? 'dragging' : ''} ${hand.clutched ? 'clutched' : ''} ${hand.mode !== 'pointer' ? hand.mode : ''} ${hovered.current ? 'over' : ''}`}
           style={{
-            transform: `translate(${hand.x * window.innerWidth}px, ${hand.y * window.innerHeight}px)`,
-            // The ring closes in as thumb and index approach, so the user sees the click coming
+            transform: `translate(${drawX}px, ${drawY}px)`,
             ['--pinch' as string]: hand.pinch.toFixed(3),
             ['--peace' as string]: hand.peace.toFixed(3),
           }}
@@ -1997,6 +2353,7 @@ function HandCursor({ store, clickFx }: { store: HandStore; clickFx: { x: number
         >
           <span className="hand-cursor-ring" />
           <span className="hand-cursor-dot" />
+          {modeTag && <span className="hand-cursor-tag">{modeTag}</span>}
         </span>
       )}
       <AnimatePresence>
@@ -2076,7 +2433,7 @@ function Segmented({ id, value, options, onChange }: { id: string; value: string
   );
 }
 
-const isElectronApp = typeof window !== 'undefined' && !!(window as any).require;
+const isElectronApp = checkElectronApp();
 
 function Switch({ checked, onChange, label, disabled }: { checked: boolean; onChange: () => void; label: string; disabled?: boolean }) {
   return (

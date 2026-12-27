@@ -84,6 +84,12 @@ function getWin32() {
     },
     unpin: () => clip(null),
     clickPhysical,
+    mouseButton(button = 'left', down = true) {
+      const flag = button === 'right' ? (down ? 8 : 16) : (down ? 2 : 4);
+      const ev = Buffer.alloc(40);
+      ev.writeUInt32LE(flag, 20);
+      send(1, ev, 40);
+    },
     scroll: (dy) => mouse(0x0800, 0, 0, (-dy) >>> 0, 0),
     sendKey,
   };
@@ -182,6 +188,53 @@ async function scrollAt(screen, display, direction, amount = 4, normX, normY) {
   }
 }
 
+/* --------------------------------------------------------------------------
+   OS-Wide Air-Mouse primitives (direct Win32 cursor, buttons, drag, scroll)
+   -------------------------------------------------------------------------- */
+function moveCursorNormalized(screen, display, norm01X, norm01Y) {
+  const win = getWin32();
+  const nx = Math.max(0, Math.min(1, Number(norm01X) || 0));
+  const ny = Math.max(0, Math.min(1, Number(norm01Y) || 0));
+  const dip = {
+    x: Math.round(display.bounds.x + nx * display.bounds.width),
+    y: Math.round(display.bounds.y + ny * display.bounds.height),
+  };
+  const phys = screen.dipToScreenPoint(dip);
+  win.move(phys);
+}
+
+function clickCurrentCursor(button = 'left', count = 1) {
+  const win = getWin32();
+  const n = Math.max(1, Math.min(2, Number(count) || 1));
+  for (let i = 0; i < n; i++) {
+    win.mouseButton(button, true);
+    win.mouseButton(button, false);
+  }
+}
+
+function setMouseButtonState(button = 'left', down = true) {
+  const win = getWin32();
+  win.mouseButton(button, !!down);
+}
+
+function smoothScrollDelta(wheelDelta) {
+  const win = getWin32();
+  const clamped = Math.max(-480, Math.min(480, Math.round(Number(wheelDelta) || 0)));
+  if (clamped !== 0) win.scroll(clamped);
+}
+
+function adjustVolumeKey(steps) {
+  const win = getWin32();
+  const n = Math.max(-6, Math.min(6, Math.round(Number(steps) || 0)));
+  if (!n) return;
+  const vk = n > 0 ? 175 : 174; // VK_VOLUME_UP : VK_VOLUME_DOWN
+  const count = Math.abs(n);
+  for (let i = 0; i < count; i++) {
+    win.sendKey(vk, true, false);
+    win.sendKey(vk, false, false);
+  }
+}
+
 // Dynamic Windows app launcher (UWP Store apps + standard install paths)
 const office = (exe) => [`Microsoft Office/root/Office16/${exe}`, `Microsoft Office/Office16/${exe}`];
 const EXTRA_APPS = {
@@ -249,4 +302,9 @@ module.exports = {
   typeText,
   pressShortcut,
   openWindowsApp,
+  moveCursorNormalized,
+  clickCurrentCursor,
+  setMouseButtonState,
+  smoothScrollDelta,
+  adjustVolumeKey,
 };

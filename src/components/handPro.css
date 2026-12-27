@@ -1,0 +1,246 @@
+/* ==========================================================================
+   Hand Pro HUDs: Minimal monochrome instrument styling (zero visual clutter)
+   ========================================================================== */
+
+.hp-skeleton {
+  position: fixed;
+  left: 18px;
+  bottom: 20px;
+  z-index: 410;
+  width: 144px;
+  padding: 6px 6px 4px;
+  border-radius: 14px;
+  background: rgba(14, 15, 19, 0.82);
+  border: 0.5px solid rgba(255, 255, 255, 0.14);
+  backdrop-filter: blur(18px);
+  pointer-events: none;
+  opacity: 0.72;
+  transition: opacity 180ms ease, border-color 180ms ease;
+}
+
+.hp-skeleton.live {
+  opacity: 0.96;
+  border-color: rgba(255, 255, 255, 0.22);
+}
+
+.hp-skel-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 4px 4px;
+}
+
+.hp-skel-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.28);
+}
+
+.hp-skel-dot.on {
+  background: #30d158;
+}
+
+.hp-skel-dot.muted {
+  background: #ff9f0a;
+}
+
+.hp-skel-mode {
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: rgba(255, 255, 255, 0.72);
+  font-variant-numeric: tabular-nums;
+}
+
+.hp-skel-canvas {
+  display: block;
+  width: 132px;
+  height: 84px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.03);
+}
+
+/* ---------- Analog Air Volume Dial ---------- */
+
+.hp-vol-dial {
+  position: fixed;
+  left: 50%;
+  bottom: 92px;
+  transform: translateX(-50%);
+  z-index: 440;
+  padding: 14px 18px 12px;
+  border-radius: 22px;
+  background: rgba(14, 15, 19, 0.9);
+  border: 0.5px solid rgba(255, 255, 255, 0.16);
+  backdrop-filter: blur(22px);
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.hp-vol-ring {
+  position: relative;
+  width: 84px;
+  height: 84px;
+}
+
+.hp-vol-center {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.hp-vol-label {
+  font-size: 11px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.62);
+}
+
+/* ---------- Comfort-Box Calibration Overlay ---------- */
+
+.hp-cal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 860;
+  background: rgba(0, 0, 0, 0.62);
+  backdrop-filter: blur(12px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.hp-cal-card {
+  position: relative;
+  width: min(380px, 90vw);
+  padding: 22px 24px 18px;
+  border-radius: 20px;
+  background: rgba(18, 19, 24, 0.96);
+  border: 0.5px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.68);
+  text-align: center;
+  color: rgba(255, 255, 255, 0.94);
+}
+
+.hp-cal-corner {
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  border-color: #ffffff;
+  border-style: solid;
+}
+
+.hp-cal-corner.tl {
+  top: 12px;
+  left: 12px;
+  border-width: 2px 0 0 2px;
+  border-top-left-radius: 4px;
+}
+
+.hp-cal-corner.br {
+  bottom: 12px;
+  right: 12px;
+  border-width: 0 2px 2px 0;
+  border-bottom-right-radius: 4px;
+}
+
+.hp-cal-step {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: rgba(255, 255, 255, 0.48);
+  margin-bottom: 6px;
+}
+
+.hp-cal-card h3 {
+  margin: 0 0 6px;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.hp-cal-card p {
+  margin: 0 0 14px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: rgba(255, 255, 255, 0.66);
+}
+
+.hp-cal-bar {
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  overflow: hidden;
+  margin-bottom: 16px;
+}
+
+.hp-cal-fill {
+  height: 100%;
+  background: #ffffff;
+  transition: width 60ms linear;
+}
+
+.hp-cal-actions {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+}
+
+/* ---------- Refined Hand Reticle States ---------- */
+
+.hand-cursor.clutched .hand-cursor-ring {
+  border-color: rgba(255, 255, 255, 0.45);
+  border-style: dashed;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.hand-cursor.clutched .hand-cursor-dot {
+  background: rgba(255, 255, 255, 0.5);
+}
+
+.hand-cursor.right .hand-cursor-ring {
+  border-color: #ff9f0a;
+  background: rgba(255, 159, 10, 0.16);
+}
+
+.hand-cursor.scroll .hand-cursor-ring {
+  border-color: #64d2ff;
+  background: rgba(100, 210, 255, 0.14);
+}
+
+.hand-cursor.volume .hand-cursor-ring {
+  border-color: #30d158;
+  background: rgba(48, 209, 88, 0.16);
+}
+
+.hand-cursor-tag {
+  position: absolute;
+  top: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: rgba(14, 15, 19, 0.88);
+  border: 0.5px solid rgba(255, 255, 255, 0.18);
+  color: rgba(255, 255, 255, 0.85);
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+}
+
+.sw-node.flick-hot {
+  border-color: rgba(255, 255, 255, 0.55) !important;
+  background: rgba(255, 255, 255, 0.18) !important;
+  transform-origin: center;
+}

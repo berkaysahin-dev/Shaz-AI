@@ -1,8 +1,9 @@
+import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import type { HandStore } from '../hooks/useHandGestures';
 import { useHandState } from '../hooks/useHandGestures';
 
-export type WheelMenu = 'root' | 'apps' | 'media' | 'tools';
+export type WheelMenu = 'root' | 'apps' | 'workspaces' | 'media' | 'tools';
 
 export interface QuickFileItem {
   name: string;
@@ -13,7 +14,7 @@ export interface QuickFileItem {
   mtimeMs: number;
 }
 
-const wheelSpring = { type: 'spring', bounce: 0, duration: 0.34 } as const;
+const wheelSpring = { type: 'spring', bounce: 0, duration: 0.32 } as const;
 
 const svg = (size = 18) => ({
   width: size,
@@ -58,6 +59,11 @@ const Glyph = {
   refresh: () => <svg {...svg(14)}><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7" /></svg>,
   back: () => <svg {...svg(16)} strokeWidth={2.2}><path d="M15 18l-6-6 6-6" /></svg>,
   hand: () => <svg {...svg(14)}><path d="M8 13V5.8a1.4 1.4 0 0 1 2.8 0V11M10.8 10.5V4.4a1.4 1.4 0 0 1 2.8 0v6.1M13.6 10.5V5.6a1.4 1.4 0 0 1 2.8 0v6.6M16.4 9.2a1.4 1.4 0 0 1 2.8 0V14a7 7 0 0 1-7 7h-.5a6.5 6.5 0 0 1-5.2-2.6l-2.4-3.3a1.45 1.45 0 0 1 2.3-1.75L8 15" /></svg>,
+  cursor: () => <svg {...svg(16)}><path d="M5 3l13 7-6 2-2 6-5-15z" /></svg>,
+  layers: () => <svg {...svg(18)}><polygon points="12 2 2 7 12 12 22 7 12 2" /><polyline points="2 12 12 17 22 12" /><polyline points="2 17 12 22 22 17" /></svg>,
+  tile: () => <svg {...svg(18)}><rect x="3" y="4" width="18" height="16" rx="2" /><line x1="12" y1="4" x2="12" y2="20" /></svg>,
+  target: () => <svg {...svg(15)}><circle cx="12" cy="12" r="8" /><circle cx="12" cy="12" r="2.5" /><path d="M12 2v3M12 19v3M2 12h3M19 12h3" /></svg>,
+  skeleton: () => <svg {...svg(15)}><circle cx="12" cy="12" r="2" /><path d="M12 10V4M12 14v5M10 12H5M14 12h5" /></svg>,
 };
 
 interface WheelNode {
@@ -71,23 +77,34 @@ interface WheelNode {
 export function SpatialWheel({
   open,
   menu,
+  store,
   onMenu,
   onAction,
   onClose,
   mirrorMode,
+  osAirMouse,
+  isLiveMode,
   isListening,
   tr,
 }: {
   open: boolean;
   menu: WheelMenu;
+  store?: HandStore;
   onMenu: (m: WheelMenu) => void;
   onAction: (id: string) => void;
   onClose: () => void;
   mirrorMode: boolean;
+  osAirMouse?: boolean;
+  isLiveMode?: boolean;
   isListening: boolean;
   tr: boolean;
 }) {
   const t = (a: string, b: string) => (tr ? a : b);
+  const hand = store ? useHandState(store) : null;
+  const wheelRef = useRef<HTMLDivElement | null>(null);
+  const [flickIdx, setFlickIdx] = useState<number | null>(null);
+  const flickTimerRef = useRef<{ idx: number; since: number } | null>(null);
+  const lastFlickFireRef = useRef(0);
 
   const items: WheelNode[] = (() => {
     switch (menu) {
@@ -102,6 +119,15 @@ export function SpatialWheel({
           { id: 'app:notepad', label: t('Not Defteri', 'Notepad'), icon: <Glyph.note /> },
           { id: 'app:calculator', label: t('Hesap', 'Calc'), icon: <Glyph.calc /> },
         ];
+      case 'workspaces':
+        return [
+          { id: 'ws:coding', label: t('Kodlama', 'Coding'), icon: <Glyph.code />, tone: 'blue' },
+          { id: 'ws:focus', label: t('Odak', 'Focus'), icon: <Glyph.target />, tone: 'green' },
+          { id: 'ws:meeting', label: t('Toplantı', 'Meeting'), icon: <Glyph.bubble /> },
+          { id: 'ws:creative', label: t('Tasarım', 'Creative'), icon: <Glyph.display /> },
+          { id: 'os:tile', label: t('Yan Yana', 'Tile'), icon: <Glyph.tile />, tone: 'orange' },
+          { id: 'tool:commandCenter', label: t('Komuta', 'Hub'), icon: <Glyph.layers /> },
+        ];
       case 'media':
         return [
           { id: 'media:playpause', label: t('Oynat', 'Play'), icon: <Glyph.playPause />, tone: 'blue' },
@@ -115,35 +141,91 @@ export function SpatialWheel({
         ];
       case 'tools':
         return [
-          { id: 'tool:camera', label: t('Kamera', 'Camera'), icon: <Glyph.camera /> },
+          { id: 'tool:live', label: t('Canlı Ses', 'Live'), icon: <Glyph.bolt />, active: !!isLiveMode, tone: isLiveMode ? 'green' : 'blue' },
+          { id: 'tool:commandCenter', label: t('Komuta v3', 'Hub v3'), icon: <Glyph.layers /> },
+          { id: 'tool:calibrate', label: t('Kalibrasyon', 'Calibrate'), icon: <Glyph.target /> },
           { id: 'tool:notes', label: t('Notlar', 'Notes'), icon: <Glyph.note />, tone: 'orange' },
-          { id: 'tool:chat', label: t('Sohbet', 'Chat'), icon: <Glyph.bubble /> },
-          { id: 'tool:routines', label: t('Komutlar', 'Routines'), icon: <Glyph.bolt /> },
           { id: 'tool:settings', label: t('Ayarlar', 'Settings'), icon: <Glyph.gear /> },
           { id: 'tool:lock', label: t('Kilitle', 'Lock PC'), icon: <Glyph.lock />, tone: 'red' },
         ];
       default:
         return [
           { id: 'listen', label: isListening ? t('Durdur', 'Stop') : t('Dinle', 'Listen'), icon: isListening ? <Glyph.stop /> : <Glyph.mic />, active: isListening, tone: isListening ? 'red' : 'blue' },
+          { id: 'tool:osAirMouse', label: 'OS Mouse', icon: <Glyph.cursor />, active: !!osAirMouse, tone: osAirMouse ? 'green' : undefined },
+          { id: 'menu:workspaces', label: t('Modlar', 'Modes'), icon: <Glyph.layers /> },
           { id: 'menu:apps', label: t('Uygulamalar', 'Apps'), icon: <Glyph.apps /> },
-          { id: 'files', label: t('Dosyalar', 'Files'), icon: <Glyph.folder /> },
-          { id: 'menu:media', label: t('Medya', 'Media'), icon: <Glyph.music /> },
           { id: 'screen', label: t('Ekran AI', 'Screen AI'), icon: <Glyph.display />, tone: 'blue' },
-          { id: 'news', label: t('Haberler', 'News'), icon: <Glyph.news /> },
-          { id: 'mirror', label: t('Ayna', 'Mirror'), icon: <Glyph.mirror />, active: mirrorMode, tone: 'green' },
+          { id: 'menu:media', label: t('Medya', 'Media'), icon: <Glyph.music /> },
+          { id: 'files', label: t('Dosyalar', 'Files'), icon: <Glyph.folder /> },
           { id: 'menu:tools', label: t('Araçlar', 'Tools'), icon: <Glyph.sliders /> },
         ];
     }
   })();
 
-  const radius = 124;
+  const triggerItem = (item: WheelNode) => {
+    if (item.id.startsWith('menu:')) {
+      onMenu(item.id.slice(5) as WheelMenu);
+    } else {
+      onAction(item.id);
+    }
+  };
+
+  // Flick-to-Select: moving air cursor outward past the ring triggers the aimed slice in ~220ms
+  useEffect(() => {
+    if (!open || !hand || !hand.visible || hand.clutched || !wheelRef.current) {
+      setFlickIdx(null);
+      flickTimerRef.current = null;
+      return;
+    }
+    const rect = wheelRef.current.getBoundingClientRect();
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    const px = hand.x * window.innerWidth;
+    const py = hand.y * window.innerHeight;
+    const dx = px - cx;
+    const dy = py - cy;
+    const r = Math.hypot(dx, dy);
+
+    if (r < 92) {
+      setFlickIdx(null);
+      flickTimerRef.current = null;
+      return;
+    }
+
+    let angle = Math.atan2(dy, dx) + Math.PI / 2;
+    if (angle < 0) angle += Math.PI * 2;
+    const sector = (Math.PI * 2) / items.length;
+    const idx = Math.floor(((angle + sector / 2) % (Math.PI * 2)) / sector) % items.length;
+    setFlickIdx(idx);
+
+    const now = performance.now();
+    if (now - lastFlickFireRef.current < 650) return;
+
+    if (r >= 146) {
+      if (!flickTimerRef.current || flickTimerRef.current.idx !== idx) {
+        flickTimerRef.current = { idx, since: now };
+      } else if (now - flickTimerRef.current.since >= 220) {
+        lastFlickFireRef.current = now;
+        flickTimerRef.current = null;
+        setFlickIdx(null);
+        triggerItem(items[idx]);
+      }
+    } else {
+      flickTimerRef.current = null;
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, hand?.x, hand?.y, hand?.visible, hand?.clutched, menu]);
+
+  const radius = 128;
   const title = menu === 'apps'
     ? t('Uygulamalar', 'Apps')
-    : menu === 'media'
-      ? t('Medya & Ses', 'Media')
-      : menu === 'tools'
-        ? t('Araçlar', 'Tools')
-        : 'Shaz';
+    : menu === 'workspaces'
+      ? t('Çalışma Modları', 'Workspaces')
+      : menu === 'media'
+        ? t('Medya & Ses', 'Media')
+        : menu === 'tools'
+          ? t('Araçlar', 'Tools')
+          : 'Shaz';
 
   return (
     <AnimatePresence>
@@ -157,12 +239,13 @@ export function SpatialWheel({
           onClick={onClose}
         >
           <motion.div
+            ref={wheelRef}
             className="spatial-wheel"
             role="dialog"
             aria-label={t('Hızlı Kontrol Menüsü', 'Quick Control Ring')}
-            initial={{ opacity: 0, scale: 0.86 }}
+            initial={{ opacity: 0, scale: 0.88 }}
             animate={{ opacity: 1, scale: 1 }}
-            exit={{ opacity: 0, scale: 0.9 }}
+            exit={{ opacity: 0, scale: 0.92 }}
             transition={wheelSpring}
             onClick={(e) => e.stopPropagation()}
           >
@@ -175,15 +258,9 @@ export function SpatialWheel({
               return (
                 <button
                   key={`${menu}-${item.id}`}
-                  className={`sw-node ${item.active ? 'active' : ''} ${item.tone ? `tone-${item.tone}` : ''}`}
+                  className={`sw-node ${item.active ? 'active' : ''} ${item.tone ? `tone-${item.tone}` : ''} ${flickIdx === i ? 'flick-hot' : ''}`}
                   style={{ transform: `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)` }}
-                  onClick={() => {
-                    if (item.id.startsWith('menu:')) {
-                      onMenu(item.id.slice(5) as WheelMenu);
-                    } else {
-                      onAction(item.id);
-                    }
-                  }}
+                  onClick={() => triggerItem(item)}
                 >
                   <span className="sw-node-icon">{item.icon}</span>
                   <span className="sw-node-label">{item.label}</span>
@@ -198,7 +275,7 @@ export function SpatialWheel({
             >
               <span className="sw-center-icon">{menu === 'root' ? <Glyph.close /> : <Glyph.back />}</span>
               <span className="sw-center-title">{title}</span>
-              <span className="sw-center-sub">{menu === 'root' ? t('Kapat', 'Close') : t('Geri', 'Back')}</span>
+              <span className="sw-center-sub">{menu === 'root' ? (mirrorMode ? t('Ayna', 'Mirror') : t('Kapat', 'Close')) : t('Geri', 'Back')}</span>
             </button>
           </motion.div>
         </motion.div>
@@ -296,9 +373,14 @@ export function GestureDock({
   wheelOpen,
   filesOpen,
   mirrorMode,
+  osAirMouse,
+  showSkeleton,
   isActive,
   onToggleListen,
   onToggleWheel,
+  onToggleOsAirMouse,
+  onToggleSkeleton,
+  onOpenCalibration,
   onOpenMenu,
   onToggleFiles,
   onToggleMirror,
@@ -313,9 +395,14 @@ export function GestureDock({
   wheelOpen: boolean;
   filesOpen: boolean;
   mirrorMode: boolean;
+  osAirMouse?: boolean;
+  showSkeleton?: boolean;
   isActive: boolean;
   onToggleListen: () => void;
   onToggleWheel: () => void;
+  onToggleOsAirMouse?: () => void;
+  onToggleSkeleton?: () => void;
+  onOpenCalibration?: () => void;
   onOpenMenu: (m: WheelMenu) => void;
   onToggleFiles: () => void;
   onToggleMirror: () => void;
@@ -329,13 +416,21 @@ export function GestureDock({
     ? error
     : !ready
       ? t('El takibi açılıyor…', 'Starting hands…')
-      : hand.dragging
-        ? t('Sürükleniyor', 'Dragging')
-        : hand.twoHands
-          ? t('2 El · Yakınlaştır', '2 Hands · Zoom')
-          : hand.visible
-            ? (hand.pressed ? t('Tıklandı', 'Pinched') : t('Hazır · 2 Parmak Menü', 'Ready · 2-Finger Menu'))
-            : t('Elinizi gösterin', 'Show your hand');
+      : hand.clutched
+        ? t('Debriyaj (Kilitli)', 'Clutch Paused')
+        : hand.mode === 'volume'
+          ? t('Hava Ses Kadranı', 'Volume Dial')
+          : hand.mode === 'scroll'
+            ? t('Hava Kaydırma', 'Air Scroll')
+            : hand.dragging
+              ? t('Sürükleniyor', 'Dragging')
+              : hand.twoHands
+                ? t('2 El · Pencere / Yakınlaştır', '2 Hands · Zoom / Tile')
+                : hand.visible
+                  ? (osAirMouse
+                    ? t('OS Air-Mouse · Ctrl+Alt+H', 'OS Air-Mouse · Ctrl+Alt+H')
+                    : (hand.pressed ? t('Tıklandı', 'Pinched') : t('Hazır · 2 Parmak Menü', 'Ready · 2-Finger Ring')))
+                  : t('Elinizi gösterin', 'Show your hand');
 
   return (
     <div className="gesture-dock-wrap" role="status" aria-live="polite">
@@ -375,21 +470,31 @@ export function GestureDock({
               >
                 {isActive ? <Glyph.stop /> : <Glyph.mic />}
               </button>
+              {onToggleOsAirMouse && (
+                <button
+                  className={`gd-btn ${osAirMouse ? 'on' : ''}`}
+                  onClick={onToggleOsAirMouse}
+                  title={t('Windows OS Air-Mouse (Ctrl+Alt+H acil kapat)', 'Windows OS Air-Mouse (Ctrl+Alt+H panic off)')}
+                  aria-label="OS Air-Mouse"
+                >
+                  <Glyph.cursor />
+                </button>
+              )}
               <button
                 className={`gd-btn ${wheelOpen ? 'on' : ''}`}
                 onClick={onToggleWheel}
-                title={t('Hızlı Menü (2 Parmak)', 'Quick Ring (2 Fingers)')}
-                aria-label={t('Hızlı Menü', 'Quick Ring')}
+                title={t('Hızlı Çark (2 Parmak / Flick)', 'Quick Ring (2 Fingers / Flick)')}
+                aria-label={t('Hızlı Çark', 'Quick Ring')}
               >
                 <Glyph.wheel />
               </button>
               <button
                 className="gd-btn"
-                onClick={() => onOpenMenu('apps')}
-                title={t('Uygulamalar', 'Apps')}
-                aria-label={t('Uygulamalar', 'Apps')}
+                onClick={() => onOpenMenu('workspaces')}
+                title={t('Çalışma Modları', 'Workspaces')}
+                aria-label={t('Çalışma Modları', 'Workspaces')}
               >
-                <Glyph.apps />
+                <Glyph.layers />
               </button>
               <button
                 className={`gd-btn ${filesOpen ? 'on' : ''}`}
@@ -399,14 +504,26 @@ export function GestureDock({
               >
                 <Glyph.folder />
               </button>
-              <button
-                className="gd-btn"
-                onClick={() => onOpenMenu('media')}
-                title={t('Medya & Ses', 'Media')}
-                aria-label={t('Medya & Ses', 'Media')}
-              >
-                <Glyph.music />
-              </button>
+              {onToggleSkeleton && (
+                <button
+                  className={`gd-btn ${showSkeleton ? 'on' : ''}`}
+                  onClick={onToggleSkeleton}
+                  title={t('El İskeleti Telemetrisi', 'Hand Skeleton Telemetry')}
+                  aria-label={t('El İskeleti', 'Hand Skeleton')}
+                >
+                  <Glyph.skeleton />
+                </button>
+              )}
+              {onOpenCalibration && (
+                <button
+                  className="gd-btn"
+                  onClick={onOpenCalibration}
+                  title={t('Rahat Alan Kalibrasyonu', 'Comfort-Box Calibration')}
+                  aria-label={t('Kalibrasyon', 'Calibrate')}
+                >
+                  <Glyph.target />
+                </button>
+              )}
               <button
                 className={`gd-btn ${mirrorMode ? 'on' : ''}`}
                 onClick={onToggleMirror}

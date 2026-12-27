@@ -2,41 +2,37 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { HandLandmarker as HandLandmarkerT, Landmark, NormalizedLandmark } from '@mediapipe/tasks-vision';
 import { GestureTracker, type Gesture } from '../lib/gestureTracker';
 import { HandPointer, PINCH, pinchClosed } from '../lib/handPointer';
+import { invokeShaz } from '../lib/ipc';
 
-/**
- * Touch-free control through the webcam (on-device MediaPipe hand tracking, nothing
- * leaves the PC):
- *   pointer      – the hand moves a pointer over the window
- *   click        – pinch (thumb and index tips together) to press what is under it
- *   swipe        – a fast sideways sweep with an open hand
- *   wave         – wave an open hand side to side
- */
 export type { Gesture };
+
+export type HandMode = 'pointer' | 'clutch' | 'scroll' | 'volume' | 'drag' | 'right';
 
 export interface HandState {
   visible: boolean;
   /** Pointer position in window space, 0..1 */
   x: number;
   y: number;
+  /** Raw mirrored fingertip coordinates (0..1) for calibration */
+  rawX: number;
+  rawY: number;
   open: boolean;
-  /** Fingers closed right now (the pointer is "pressed") */
   pressed: boolean;
-  /** True while actively dragging with a pinched hand */
   dragging: boolean;
-  /** True when two hands are tracked simultaneously (enables two-hand zoom) */
+  clutched: boolean;
   twoHands: boolean;
-  /** How close thumb and index are, 0 (apart) .. 1 (touching): drives the cursor's press preview */
+  mode: HandMode;
   pinch: number;
-  /** 0..1 progress while holding the peace sign to toggle the Quick Wheel */
   peace: number;
+  /** Optional 21 mirrored landmarks when skeleton telemetry HUD is active */
+  landmarks: { x: number; y: number }[] | null;
 }
 
 const HIDDEN: HandState = {
-  visible: false, x: 0.5, y: 0.5, open: false, pressed: false,
-  dragging: false, twoHands: false, pinch: 0, peace: 0,
+  visible: false, x: 0.5, y: 0.5, rawX: 0.5, rawY: 0.5, open: false, pressed: false,
+  dragging: false, clutched: false, twoHands: false, mode: 'pointer', pinch: 0, peace: 0, landmarks: null,
 };
 
-/** Tiny store so only the pointer re-renders on every camera frame, not the whole app. */
 export interface HandStore { get: () => HandState; subscribe: (fn: () => void) => () => void }
 function createHandStore() {
   let state = HIDDEN;
@@ -59,7 +55,6 @@ export function useHandState(store: HandStore): HandState {
 
 let landmarkerPromise: Promise<HandLandmarkerT> | null = null;
 
-/** Loads the runtime and model once per app session. Works from https:// (dev) and file:// (packaged). */
 function loadLandmarker(): Promise<HandLandmarkerT> {
   if (landmarkerPromise) return landmarkerPromise;
   landmarkerPromise = (async () => {
@@ -70,20 +65,25 @@ function loadLandmarker(): Promise<HandLandmarkerT> {
     const fileset = await FilesetResolver.forVisionTasks(wasmDir);
     let modelAssetBuffer: Uint8Array | undefined;
 
-    // From file:// the packaged app reads the binaries from disk itself instead of fetch()
-    if (location.protocol === 'file:' && (window as any).require) {
-      const fs = (window as any).require('fs');
-      const { fileURLToPath } = (window as any).require('url');
-      const wasmBytes: Uint8Array = fs.readFileSync(fileURLToPath(`${wasmDir}/vision_wasm_internal.wasm`));
-      fileset.wasmBinaryPath = URL.createObjectURL(new Blob([wasmBytes as BlobPart], { type: 'application/wasm' }));
-      modelAssetBuffer = new Uint8Array(fs.readFileSync(fileURLToPath(modelUrl)));
+    // In packaged file:// builds with contextIsolation: true, read WASM + model via preload IPC
+    if (location.protocol === 'file:') {
+      const [wasmBuf, modelBuf] = await Promise.all([
+        invokeShaz<Uint8Array | null>('read-mediapipe-asset', 'wasm').catch(() => null),
+        invokeShaz<Uint8Array | null>('read-mediapipe-asset', 'model').catch(() => null),
+      ]);
+      if (wasmBuf) {
+        const bytes = wasmBuf instanceof Uint8Array ? wasmBuf : new Uint8Array(wasmBuf as ArrayBuffer);
+        fileset.wasmBinaryPath = URL.createObjectURL(new Blob([bytes as BlobPart], { type: 'application/wasm' }));
+      }
+      if (modelBuf) {
+        modelAssetBuffer = modelBuf instanceof Uint8Array ? modelBuf : new Uint8Array(modelBuf as ArrayBuffer);
+      }
     }
 
     const make = (delegate: 'GPU' | 'CPU') => HandLandmarker.createFromOptions(fileset, {
       baseOptions: modelAssetBuffer ? { modelAssetBuffer, delegate } : { modelAssetPath: modelUrl, delegate },
       runningMode: 'VIDEO',
       numHands: 2,
-      // Faces, chairs and shadows stay below these; a real hand side-on still passes
       minHandDetectionConfidence: 0.6,
       minHandPresenceConfidence: 0.6,
       minTrackingConfidence: 0.5,
@@ -102,20 +102,11 @@ function loadLandmarker(): Promise<HandLandmarkerT> {
 const dist = (a: NormalizedLandmark, b: NormalizedLandmark) => Math.hypot(a.x - b.x, a.y - b.y);
 const dist3 = (a: Landmark, b: Landmark) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 
-/** Smallest believable hand (wrist to middle knuckle, share of the frame): about 2 m from a laptop camera */
 const MIN_HAND_SIZE = 0.03;
-/**
- * Pinch is thumb-to-index distance over palm length, measured on MediaPipe's 3D world
- * landmarks: in 3D a hand turned side-on or tilted no longer looks pinched.
- * Ratio at which the cursor starts previewing the press:
- */
 const PINCH_PREVIEW = 0.75;
-/** A lost hand keeps its pointer on screen this long, so one missed frame never hides it */
 const HOLD_MS = 250;
-/** ...and is forgotten (pointer resets, needs to settle again) after this long */
 const FORGET_MS = 700;
 
-/** One camera frame as the pointer logic sees it; kept in a short trace for diagnosis. */
 export interface HandFrame {
   t: number;
   found: boolean;
@@ -132,7 +123,6 @@ const TRACE_MAX = 3600;
 const trace: HandFrame[] = [];
 (window as any).__shazHandTrace = trace;
 
-/** Converts mirrored webcam coordinates (0..1) into exact window coordinates matching `object-fit: cover`. */
 function cameraToWindow(mx: number, my: number, video: HTMLVideoElement): { x: number; y: number } {
   const vw = video.videoWidth;
   const vh = video.videoHeight;
@@ -150,31 +140,51 @@ function cameraToWindow(mx: number, my: number, video: HTMLVideoElement): { x: n
   };
 }
 
-/** Reads one hand. `wasPinched` carries hysteresis from the previous frame. */
-function readHand(lm: NormalizedLandmark[], world: Landmark[] | undefined, wasPinched: boolean) {
+function readHand(
+  lm: NormalizedLandmark[],
+  world: Landmark[] | undefined,
+  wasPinched: boolean,
+  wasMiddlePinched: boolean,
+  wasRingPinched: boolean,
+) {
   const wrist = lm[0];
   const size = Math.max(1e-3, dist(wrist, lm[9]));
-  // Half out of the picture MediaPipe guesses the hidden fingers; never click from such a frame
   const inFrame = lm.every(p => p.x > 0.01 && p.x < 0.99 && p.y > 0.01 && p.y < 0.99);
   const fingers: [number, number][] = [[8, 6], [12, 10], [16, 14], [20, 18]];
   const ext = fingers.map(([tip, pip]) => dist(lm[tip], wrist) > dist(lm[pip], wrist) * 1.1);
   const extended = ext.filter(Boolean).length;
   const curled = fingers.map(([tip, pip]) => dist(lm[tip], wrist) < dist(lm[pip], wrist) * 1.05);
-  const ratio = world
-    ? dist3(world[4], world[8]) / Math.max(1e-4, dist3(world[0], world[9]))
-    : dist(lm[4], lm[8]) / size;
+  const allCurled = curled.every(Boolean);
+
+  const palmScale3 = world ? Math.max(1e-4, dist3(world[0], world[9])) : size;
+  const ratio = world ? dist3(world[4], world[8]) / palmScale3 : dist(lm[4], lm[8]) / size;
+  const middleRatio = world ? dist3(world[4], world[12]) / palmScale3 : dist(lm[4], lm[12]) / size;
+  const ringRatio = world ? dist3(world[4], world[16]) / palmScale3 : dist(lm[4], lm[16]) / size;
+
   const pinched = inFrame && pinchClosed(ratio, wasPinched);
+  const middlePinched = inFrame && !pinched && ext[0] && pinchClosed(middleRatio, wasMiddlePinched);
+  const ringPinched = inFrame && !pinched && !middlePinched && ext[0] && ext[1] && pinchClosed(ringRatio, wasRingPinched);
+
   const pinch = Math.max(0, Math.min(1, (PINCH_PREVIEW - ratio) / (PINCH_PREVIEW - PINCH.press)));
-  // Two-finger peace pose (index + middle clearly up, ring + pinky curled, not pinched)
-  const peace = inFrame && !pinched && ext[0] && ext[1] && curled[2] && curled[3] && ratio >= PINCH.open;
-  // Palm centre is stable for swipe/wave gestures; index fingertip (blending toward thumb tip as
-  // pinch closes) places the air cursor directly on the user's finger.
+
+  // Two-finger peace pose (index + middle up, ring + pinky curled, not pinched)
+  const peace = inFrame && !pinched && !middlePinched && ext[0] && ext[1] && curled[2] && curled[3] && ratio >= PINCH.open;
+
+  // Thumb-up / Thumb-down vs Closed Fist Clutch
+  const thumbSpan = dist(lm[4], lm[5]);
+  const thumbExtended = thumbSpan > size * 0.58;
+  const thumbDy = lm[4].y - lm[2].y;
+  const thumbUp = inFrame && allCurled && thumbExtended && thumbDy < -size * 0.34 && lm[4].y < lm[6].y - size * 0.1;
+  const thumbDown = inFrame && allCurled && thumbExtended && thumbDy > size * 0.34 && lm[4].y > lm[18].y;
+  const fist = inFrame && allCurled && !thumbUp && !thumbDown && !pinched;
+
   const palm = [lm[0], lm[5], lm[9], lm[13], lm[17]];
   const palmX = palm.reduce((s, p) => s + p.x, 0) / palm.length;
   const palmY = palm.reduce((s, p) => s + p.y, 0) / palm.length;
   const blend = pinch * 0.45;
   const tipX = lm[8].x * (1 - blend) + ((lm[4].x + lm[8].x) * 0.5) * blend;
   const tipY = lm[8].y * (1 - blend) + ((lm[4].y + lm[8].y) * 0.5) * blend;
+
   return {
     x: 1 - tipX,
     y: tipY,
@@ -183,9 +193,14 @@ function readHand(lm: NormalizedLandmark[], world: Landmark[] | undefined, wasPi
     size,
     ratio,
     inFrame,
-    open: extended >= 3 && !pinched,
+    open: extended >= 3 && !pinched && !middlePinched && !ringPinched,
     peace,
     pinched,
+    middlePinched,
+    ringPinched,
+    fist,
+    thumbUp,
+    thumbDown,
     pinch,
   };
 }
@@ -196,15 +211,20 @@ export function useHandGestures(opts: {
   direct?: boolean;
   pointerSpeed?: number;
   pointerSensitivity?: number;
+  boxX?: [number, number];
+  boxY?: [number, number];
+  showSkeleton?: boolean;
   tr?: boolean;
   onGesture: (g: Gesture) => void;
-  /** Called with a window position (0..1) when the user pinches */
   onClick: (x: number, y: number) => void;
-  /** Called while dragging with a pinched hand */
+  onDoubleClick?: (x: number, y: number) => void;
+  onRightClick?: (x: number, y: number) => void;
+  onPointerMove?: (x: number, y: number, clutched: boolean) => void;
   onDragStart?: (x: number, y: number) => void;
   onDragMove?: (dx: number, dy: number, x: number, y: number) => void;
   onDragEnd?: () => void;
-  /** Called when two hands spread apart / bring together (>1 zoom in, <1 zoom out) */
+  onScroll?: (deltaY: number) => void;
+  onVolumeDial?: (deltaSteps: number, active: boolean) => void;
   onZoom?: (factor: number) => void;
 }) {
   const { enabled, stream } = opts;
@@ -218,14 +238,30 @@ export function useHandGestures(opts: {
   const setHand = store.set;
 
   useEffect(() => {
-    if (!enabled || !stream) { setReady(false); setHand(h => ({ ...h, visible: false, pressed: false, dragging: false, twoHands: false, pinch: 0, peace: 0 })); return; }
+    if (!enabled || !stream) {
+      setReady(false);
+      setHand(h => ({ ...h, visible: false, pressed: false, dragging: false, clutched: false, twoHands: false, mode: 'pointer', pinch: 0, peace: 0, landmarks: null }));
+      return;
+    }
     let stopped = false;
     let raf = 0;
     let lastDetect = 0;
     let lastSeen = 0;
     let pinched = false;
+    let middlePinched = false;
+    let ringPinched = false;
     let prevPrimary: { x: number; y: number } | null = null;
     let twoHandSpan: number | null = null;
+
+    // Air Volume Dial (ring-finger pinch + vertical motion)
+    let volumeActive = false;
+    let volumeAnchorY = 0;
+    let volumeAcc = 0;
+
+    // Two-finger Air Scroll (peace pose moving vertically)
+    let scrollPrevY: number | null = null;
+    let scrollActive = false;
+
     const tracker = new GestureTracker({ palm: false });
     const pointer = new HandPointer();
     const video = document.createElement('video');
@@ -252,7 +288,7 @@ export function useHandGestures(opts: {
       if (stopped) return;
       raf = requestAnimationFrame(() => tick(lmk));
       const now = performance.now();
-      if (now - lastDetect < 28 || video.readyState < 2) return;
+      if (now - lastDetect < 24 || video.readyState < 2) return;
       lastDetect = now;
       try {
         const res = lmk.detectForVideo(video, now);
@@ -264,11 +300,21 @@ export function useHandGestures(opts: {
         if (!validIndices.length) {
           tracker.lost(now);
           twoHandSpan = null;
+          scrollPrevY = null;
+          scrollActive = false;
+          if (volumeActive) {
+            volumeActive = false;
+            cb.current.onVolumeDial?.(0, false);
+          }
           const gone = now - lastSeen;
           if (gone > FORGET_MS) { pointer.reset(); prevPrimary = null; }
           pinched = false;
+          middlePinched = false;
+          ringPinched = false;
           const shown = gone <= HOLD_MS && store.get().visible;
-          if (!shown) setHand(h => (h.visible ? { ...h, visible: false, pressed: false, dragging: false, twoHands: false, pinch: 0, peace: 0 } : h));
+          if (!shown) {
+            setHand(h => (h.visible ? { ...h, visible: false, pressed: false, dragging: false, clutched: false, twoHands: false, mode: 'pointer', pinch: 0, peace: 0, landmarks: null } : h));
+          }
           log({ t: now, found: false, shown });
           return;
         }
@@ -278,11 +324,13 @@ export function useHandGestures(opts: {
         const pick = pickPrimary(validLm);
         const primaryIdx = validIndices[pick];
         const lm = res.landmarks[primaryIdx];
-        const h = readHand(lm, res.worldLandmarks?.[primaryIdx], pinched);
+        const h = readHand(lm, res.worldLandmarks?.[primaryIdx], pinched, middlePinched, ringPinched);
         prevPrimary = { x: h.x, y: h.y };
         pinched = h.pinched;
+        middlePinched = h.middlePinched;
+        ringPinched = h.ringPinched;
 
-        // Two-hand spread/pinch zoom when a second hand is clearly held up alongside the primary hand
+        // Two-hand spread/pinch zoom
         let twoHands = false;
         if (validIndices.length >= 2) {
           const secIdx = validIndices.find(i => i !== primaryIdx)!;
@@ -307,39 +355,116 @@ export function useHandGestures(opts: {
           twoHandSpan = null;
         }
 
+        // Air Volume Dial: thumb + ring finger pinch -> vertical drag smoothly steps Windows volume
+        if (h.ringPinched) {
+          if (!volumeActive) {
+            volumeActive = true;
+            volumeAnchorY = h.palmY;
+            volumeAcc = 0;
+            cb.current.onVolumeDial?.(0, true);
+          } else {
+            const dy = volumeAnchorY - h.palmY; // up = positive volume
+            volumeAnchorY = h.palmY;
+            volumeAcc += dy;
+            const stepThreshold = 0.032;
+            if (Math.abs(volumeAcc) >= stepThreshold) {
+              const steps = Math.trunc(volumeAcc / stepThreshold);
+              volumeAcc -= steps * stepThreshold;
+              cb.current.onVolumeDial?.(steps, true);
+            }
+          }
+        } else if (volumeActive) {
+          volumeActive = false;
+          volumeAcc = 0;
+          cb.current.onVolumeDial?.(0, false);
+        }
+
+        // Air Scroll: peace fingers moving vertically (above 0.012 delta) smoothly scrolls
+        if (h.peace && !volumeActive) {
+          if (scrollPrevY !== null) {
+            const dy = h.palmY - scrollPrevY;
+            if (Math.abs(dy) > 0.011 || (scrollActive && Math.abs(dy) > 0.004)) {
+              scrollActive = true;
+              cb.current.onScroll?.(dy);
+            }
+          }
+          scrollPrevY = h.palmY;
+        } else {
+          scrollPrevY = null;
+          scrollActive = false;
+        }
+
         const direct = !!cb.current.direct;
         const pt = direct ? cameraToWindow(h.x, h.y, video) : { x: h.x, y: h.y };
         const p = pointer.update({
           t: now,
           x: pt.x,
           y: pt.y,
-          closed: h.pinched,
+          closed: h.pinched && !volumeActive,
           ratio: h.ratio,
           mapped: direct,
           speed: cb.current.pointerSpeed,
           sensitivity: cb.current.pointerSensitivity,
+          boxX: cb.current.boxX,
+          boxY: cb.current.boxY,
+          clutch: h.fist || volumeActive,
+          middleClosed: h.middlePinched && !volumeActive,
         });
+
         log({ t: now, found: true, x: +pt.x.toFixed(3), y: +pt.y.toFixed(3), size: +h.size.toFixed(3), pinch: +h.ratio.toFixed(3), pinched: h.pinched, inFrame: h.inFrame, click: !!(p.active && p.click), shown: p.active });
-        if (!p.active) return; // still settling: a brief false detection never shows or clicks
-        if (p.click) cb.current.onClick(p.click.x, p.click.y);
+        if (!p.active) return;
+
+        cb.current.onPointerMove?.(p.x, p.y, p.clutched || volumeActive || scrollActive);
+        if (p.doubleClick && cb.current.onDoubleClick) {
+          cb.current.onDoubleClick(p.doubleClick.x, p.doubleClick.y);
+        } else if (p.click) {
+          cb.current.onClick(p.click.x, p.click.y);
+        }
+        if (p.rightClick) cb.current.onRightClick?.(p.rightClick.x, p.rightClick.y);
         if (p.dragStart) cb.current.onDragStart?.(p.dragStart.x, p.dragStart.y);
         if (p.dragDelta) cb.current.onDragMove?.(p.dragDelta.dx, p.dragDelta.dy, p.x, p.y);
         if (p.dragEnd) cb.current.onDragEnd?.();
-        // Swipes, waves, and peace pose never trigger while actively dragging
-        if (!p.dragging) {
-          const g = tracker.push({ t: now, x: h.palmX, y: h.palmY, open: h.open, peace: h.peace });
+
+        if (!p.dragging && !volumeActive && !scrollActive) {
+          const g = tracker.push({
+            t: now,
+            x: h.palmX,
+            y: h.palmY,
+            open: h.open,
+            peace: h.peace,
+            thumbUp: h.thumbUp,
+            thumbDown: h.thumbDown,
+          });
           if (g) cb.current.onGesture(g);
         }
+
+        const mode: HandMode = volumeActive
+          ? 'volume'
+          : p.clutched
+            ? 'clutch'
+            : scrollActive
+              ? 'scroll'
+              : h.middlePinched
+                ? 'right'
+                : p.dragging
+                  ? 'drag'
+                  : 'pointer';
+
         setHand({
           visible: true,
           x: p.x,
           y: p.y,
+          rawX: h.x,
+          rawY: h.y,
           open: h.open,
           pressed: p.pressed,
           dragging: p.dragging,
+          clutched: p.clutched,
           twoHands,
+          mode,
           pinch: p.pressed ? 1 : h.pinch,
-          peace: tracker.peaceProgress,
+          peace: scrollActive ? 0 : tracker.peaceProgress,
+          landmarks: cb.current.showSkeleton ? lm.map(pt => ({ x: 1 - pt.x, y: pt.y })) : null,
         });
       } catch (e) {
         console.warn('[Gestures] detection failed', e);
