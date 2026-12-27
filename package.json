@@ -1,8 +1,8 @@
 {
   "name": "shaz-ai",
-  "version": "2.5.3",
+  "version": "3.1.0",
   "private": false,
-  "description": "Shaz - Native Desktop AI Voice & Vision Assistant powered by Google Gemini and Shaz Agency",
+  "description": "Shaz v3 - OS-Level Desktop AI Assistant with Dynamic Island HUD, Gemini Live Voice, Multi-Model Router, Local Ollama, Persistent SQLite Memory & MCP",
   "author": "Berkay Şahin <berkay@shazagency.com> (https://shazagency.com)",
   "license": "MIT",
   "homepage": "https://shazagency.com",
@@ -34,7 +34,7 @@
     "electron:dev": "concurrently \"npm run dev\" \"wait-on tcp:5173 && cross-env NODE_ENV=development electron .\"",
     "build:exe": "npm run build && electron-builder",
     "mediapipe": "node scripts/copy-mediapipe.mjs",
-    "test": "node scripts/test-gestures.mts"
+    "test": "node scripts/test-gestures.mts && node scripts/test-v3.mjs"
   },
   "build": {
     "appId": "com.shazagency.shaz",
@@ -43,15 +43,20 @@
       "output": "dist-electron"
     },
     "win": {
-      "target": "nsis",
+      "target": [
+        "nsis",
+        "portable"
+      ],
       "icon": "electron/icon.ico"
     },
     "portable": {
-      "unpackDirName": "Shaz"
+      "unpackDirName": "Shaz",
+      "artifactName": "${productName}.${version}.${ext}"
     },
     "nsis": {
       "oneClick": false,
-      "allowToChangeInstallationDirectory": true
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "${productName}.Setup.${version}.${ext}"
     },
     "files": [
       "dist/**/*",

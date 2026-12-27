@@ -26,47 +26,37 @@
 ## Özellikler
 
 ### 1. 3D Ses Duyarlı Küre
-- **Galaksi ve Klasik Mod:** Yıldız alanı ve sarmal kollarıyla yeni galaksi küresi veya klasik parçacık küresi — Ayarlar'dan değiştirilebilir.
+- **Plazma (GLSL), Galaksi ve Klasik Mod:** Özel GLSL hacimsel plazma çekirdeği, yıldız alanlı galaksi küresi veya klasik parçacık küresi — Ayarlar'dan değiştirilebilir.
 - **Canlı Ses Senkronizasyonu:** Web Audio Analyser API ile mikrofon girişi ve konuşma çıkışına göre gerçek zamanlı tepki verir.
 
-### 2. Ses Çıkışı (Gemini HD + Neural Yedek)
-- **Gemini HD Sesler:** Gemini metin-okuma sesleriyle (`Charon`, `Orus`, `Kore` vb.) doğal Türkçe ve İngilizce seslendirme.
-- **Otomatik Yedek:** Kota dolduğunda veya HD ses kullanılamadığında Microsoft Edge nöral seslerine (96 kbps, ton/hız ayarlı) veya sistem sesine geçer.
-- **Ses Önizleme:** Ayarlar'dan motoru ve sesi seçip kaydetmeden önce dinleyebilirsiniz.
+### 2. Gerçek Zamanlı Ses, Sıfır-API Uyandırma ve Akıllı Ses Kısma
+- **Gemini Live API (WebSocket):** Alt-saniye tepki süreli tam çift yönlü canlı ses, konuşurken doğal araya girme (barge-in) ve sohbet ortasında araç çalıştırma.
+- **Gemini HD + Edge Neural Yedek:** Doğal Türkçe/İngilizce Gemini HD sesler; kota veya bağlantı durumunda otomatik 96 kbps Microsoft Edge nöral seslere geçer.
+- **Lokal Wake-Word:** Boşta beklerken bulut API kotası harcamadan `"Wake Up Shaz"` / `"Hey Shaz"` ile uyanır.
+- **Audio Ducking:** Shaz dinlerken veya konuşurken arka plan medya sesini otomatik kısar, bitince eski seviyesine getirir.
 
-### 3. Sesli Giriş ve Model Seçimi
-- **Doğrudan Mikrofon Kaydı:** Yankı ve gürültü engelleme ile kayıt alır, konuşmanın bittiğini otomatik algılar.
-- **Yazıya Dökme ve Oturum Hafızası:** Konuşmalar Gemini ile yazıya çevrilip sohbette gösterilir; uygulama kapanana kadar oturum hafızası korunur.
-- **Otomatik Model Seçimi:** API anahtarınızın erişebildiği güncel Flash modellerini otomatik tespit eder; geçersiz anahtar, kota, mikrofon ve bağlantı hatalarını ayrı bildirir.
+### 3. Çoklu AI Sağlayıcı, Yerel Ollama ve MCP Ekosistemi
+- **Çoklu Model Yönlendirici:** Google Gemini, Anthropic Claude, OpenAI ve %100 internetsiz yerel **Ollama** desteği. API anahtarları Windows DPAPI (`safeStorage`) ile şifreli saklanır.
+- **MCP (Model Context Protocol) İstemcisi:** `stdio` veya Streamable HTTP tabanlı dış MCP sunucularını (Dosya Sistemi, GitHub, Web Fetch vb.) Komuta Merkezi üzerinden doğrudan bağlayın.
 
-### 4. Anında Durdurma ve Araya Girme
-- Konuşurken veya dinlerken *"dur"*, *"sus"*, *"shaz dur"*, *"sohbeti durdur"*, *"iptal"* diyerek, `Escape` tuşuna basarak veya **[DURDUR]** butonuna tıklayarak işlemi anında kesebilirsiniz.
+### 4. Hafif Arka Plan Başlangıcı ve Dynamic Island HUD
+- **Tembel Ana Pencere (Lazy Main Window):** Windows açılışında (`--hidden --mini`) ağır 3D pencereyi yüklemeden yalnızca küçük Dynamic Island ve sistem tepsisiyle başlar.
+- **Dynamic Island (`Alt+Space`):** Ana pencereyi açmadan kendi içinde Spotlight komut ve ses barına genişler; akışlı (streaming) yanıt, aktif uygulama bağlamı, akıllı pano aksiyonları (Çevir / Açıkla / Özetle / Çöz), ekran analizi ve kenara yapışma (edge-snap) sunar. Tam ekran oyun veya videoda otomatik gizlenir.
 
-### 5. Sistem İzleme ve Masaüstü Kontrolü
-- **CPU ve RAM Halka Göstergeleri:** Kenar çubuğunda canlı CPU yükü ve bellek kullanımı.
-- **Araç Çağırma:** Uygulama ve klasör açma, Google / YouTube / Haritalar araması, medya ve ses kontrolü, not ve hatırlatıcı yönetimi, dosya arama, ekran ve kamera analizi, bilgisayarı kilitleme.
-- **Özel Sesli Komutlar:** Ayarlar'dan cümlelere özel yanıt ve eylem tanımlama (`"Wake Up Shaz"` varsayılan komutuyla birlikte gelir).
+### 5. Kalıcı SQLite Hafıza, Hatırlatıcılar ve Çalışma Modları
+- **Kalıcı Yerel Veritabanı:** Sohbet arşivi, uzun süreli kullanıcı hafızası, pano geçmişi ve yeniden başlatmalarda kaybolmayan tek seferlik/tekrarlı hatırlatıcılar.
+- **Çalışma Modları (Workspaces) ve Pencere Hizalama:** Kodlama, Odak, Toplantı ve Tasarım modlarını tek komutla başlatın; pencereleri yan yana hizalayın.
+- **Masaüstü Otomasyonu ve Mobil Uzaktan Kontrol:** Windows UI Automation ile ekran kontrolü, numaralandırma, onay kapılı işlemler ve yenilenmiş QR kodlu LAN mobil kontrol arayüzü.
 
-### 6. Mini Menü, Tepsi Modu ve Uyandırma Kelimesi
-- **Masaüstü Mini Menü:** Durum, saat, ekran analizi, mikrofon ve konuş tuşlarını içeren, sürüklenebilir her zaman üstte kapsül.
-- **"Wake Up Shaz" ile Uyandırma:** Pencere kapatıldığında Shaz sistem tepsisinde çalışmaya devam eder ve `"Wake Up Shaz"` dediğinizde açılır.
-- **Windows ile Başlatma:** Oturum açılışında arka planda başlatma (Ayarlar veya tepsi menüsünden yönetilebilir).
-- **Mobil Uzaktan Erişim (LAN):** Aynı Wi-Fi ağındaki telefondan QR kod ile bağlanıp durum takibi ve komut gönderimi.
+### 6. Profesyonel El Takibi, Windows OS Air-Mouse ve Uzamsal Kontrol
+- **Windows OS Air-Mouse:** Yalnızca Shaz içinde değil tüm Windows uygulamalarında gerçek fare imlecini elinizle kontrol edin (`Ctrl+Alt+H` ile anında acil kapatma). Başparmak+işaret sol tık, çift sıkıştırma çift tık, başparmak+orta parmak sağ tık, yumruk (clutch) imleci dondurup kolu rahatça yeniden konumlandırma.
+- **Hassasiyet ve Ergonomi:** VisionOS tarzı manyetik hedef kilidi, 3 saniyelik Rahat Alan Kalibrasyonu ve isteğe bağlı 21 noktalı minimal el iskeleti telemetri HUD'ı.
+- **Analog ve Makro Jestler:** Başparmak+yüzük parmağı ile sürekli **Hava Ses Kadranı**, iki parmakla dikey hava kaydırması, başparmak yukarı/aşağı ile onay/iptal, açık el savurma ile sanal masaüstü geçişi ve iki elle pencere büyütme/yan yana hizalama.
+- **Flick-to-Select Hızlı Çark ve Ayna Modu:** İki parmakla açılan radyal çarkta hedef yöne kaydırarak hızlı seçim; Çalışma Modları, OS Air-Mouse, Canlı Ses, Uygulamalar, Dosyalar ve Medya tek çarkta.
 
-### 7. Uygulama İçi YouTube Oynatıcı
-- **Shaz'ın içinde oynar:** "Avengers fragmanını aç" ya da "lo-fi müzik aç" dediğinizde YouTube'da arar ve ilk sonucu sürüklenebilir, yüzen bir cam pencerede oynatır; tarayıcı açılmaz.
-- **Sesle kontrol:** Duraklat, devam ettir, sessize al, sonraki / önceki video ve kapat. "Diğer videolar" şeridinde öteki sonuçlar görünür.
-- **Akıllı ses kısma:** Shaz dinlerken veya konuşurken video kısılır; videonun sesini komut sanmamak için Shaz bu sırada "Wake Up Shaz" bekler.
-
-### 8. Günün Haberleri ve Kaynak Karşılaştırması
-- **Türk kaynakları:** BBC Türkçe, Anadolu Ajansı, TRT Haber, NTV, Habertürk, Sözcü, Cumhuriyet, DW Türkçe ve Euronews başlıkları.
-- **Hikâyelere göre gruplama:** Gemini aynı olayı anlatan başlıkları birleştirir, günün önemli haberlerini kategorilere ayırır ve kısa bir sesli özet okur.
-- **Kaynak karşılaştırması:** Her haberde kaynakların olayı nasıl verdiğini (vurgu, ton, atlanan ayrıntılar) görür, orijinal habere tek tıkla gidersiniz.
-
-### 9. El Hareketleri ve Ayna Modu
-- **Havada imleç:** Cihaz üzerinde el takibi (Google MediaPipe, görüntü bilgisayardan çıkmaz) elinizi bir imlece çevirir. Parmaklarınızı kapatınca (başparmak ile işaret parmağını birleştirmek ya da yumruk) imlecin altındaki düğmeye, sekmeye, karta veya videoya tıklanır.
-- **Hareketler:** Açık elle hızlı bir kaydırma sonraki/önceki video ya da habere geçer; el sallamak açık paneli kapatır.
-- **Ayna modu:** Kamera görüntüsü pencerenin arka planı olur; kilit ekranı tarzı saat ve kayan haber bandı üzerinde paneller yüzer.
+### 7. Uygulama İçi YouTube ve Günlük Haber Karşılaştırması
+- **Uygulama İçi YouTube:** Sürüklenebilir cam pencerede sesli oynatma kontrolü.
+- **Haber Kaynak Karşılaştırması:** BBC Türkçe, AA, TRT Haber, NTV, Habertürk, Sözcü, Cumhuriyet, DW Türkçe ve Euronews başlıklarını olay bazında gruplar ve kaynak vurgularını karşılaştırır.
 
 ---
 
@@ -74,12 +64,13 @@
 
 | Bileşen | Teknoloji |
 | :--- | :--- |
-| **Masaüstü Çatısı** | Electron 43 (Windows) |
+| **Masaüstü Çatısı** | Electron 43 (Windows, contextIsolation preload, DPAPI safeStorage) |
 | **Arayüz** | React 19 (TypeScript) + Vite 8 |
-| **3D Grafik** | Three.js + React Three Fiber + Drei |
-| **Yapay Zeka** | Google Gemini REST API |
-| **Ses Sentezi** | Gemini TTS (HD) + Microsoft Edge Neural TTS yedek |
-| **Yazı Tipi** | Inter |
+| **3D Grafik** | Three.js + React Three Fiber + Özel GLSL Shader |
+| **Yapay Zeka ve Ajanlar** | Gemini Live API, Gemini / Claude / OpenAI / Ollama Router, MCP İstemcisi |
+| **Depolama** | Yerleşik SQLite (WAL) |
+| **El Takibi** | Google MediaPipe Hand Landmarker + Win32 Native Kontrol (`koffi`) |
+| **Ses Sentezi** | Gemini TTS (HD) + Microsoft Edge Neural TTS |
 
 ---
 

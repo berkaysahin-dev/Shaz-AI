@@ -26,47 +26,37 @@
 ## Features
 
 ### 1. 3D Audio-Reactive Orb
-- **Galaxy & Classic Modes:** Spiral galaxy core with star field and dust arms, or the classic particle orb — switchable in Settings.
-- **Audio Synchronization:** Connected to the Web Audio Analyser API so the orb pulses with live microphone input and spoken replies.
+- **Plasma (GLSL), Galaxy & Classic Modes:** Custom GLSL volumetric neural plasma core, spiral galaxy with dust arms, or the classic particle orb — switchable in Settings.
+- **Audio Synchronization:** Connected to the Web Audio Analyser API so the orb reacts continuously to live microphone input and spoken replies.
 
-### 2. Voice Output (Gemini HD + Neural Fallback)
-- **Gemini HD Voices:** Natural Turkish and English speech using Gemini TTS voices (`Charon`, `Orus`, `Kore`, and more).
-- **Automatic Fallback:** Falls back to Microsoft Edge neural voices (96 kbps with pitch/speed controls) or the system voice if quota runs out or HD TTS is unavailable.
-- **Voice Preview:** Pick your engine and voice in Settings and test playback before saving.
+### 2. Real-Time Voice, Local Wake Word & Audio Ducking
+- **Gemini Live API (WebSocket):** Full-duplex streaming voice with sub-second response latency, live barge-in interruption, and mid-conversation tool execution.
+- **Gemini HD + Edge Neural Fallback:** Natural Turkish and English speech using Gemini TTS (`Charon`, `Orus`, `Kore`, etc.), falling back cleanly to 96 kbps Microsoft Edge Neural voices or the system voice.
+- **Zero-API Local Wake Word:** On-device wake-phrase spotting (`"Wake Up Shaz"` / `"Hey Shaz"`) runs without consuming cloud API quota while idle.
+- **Smart Audio Ducking:** Automatically lowers background media volume while Shaz listens or speaks and restores it afterward.
 
-### 3. Voice Input & Model Selection
-- **Direct Microphone Capture:** Records with echo cancellation, noise suppression, and automatic end-of-utterance detection.
-- **Transcripts & Context:** Transcribes speech via Gemini, shows what was heard in the chat, and keeps session conversation memory until you quit.
-- **Automatic Model Discovery:** Queries the Gemini API for available Flash models for your key and handles invalid key, quota, microphone, and network errors separately.
+### 3. Multi-Model Router, Local Ollama & MCP Ecosystem
+- **Multi-Provider AI Brain:** Routes seamlessly across Google Gemini, Anthropic Claude, OpenAI, and local **Ollama** (100% offline fallback). All API keys are encrypted on Windows using DPAPI (`safeStorage`).
+- **Model Context Protocol (MCP) Client:** Connect external `stdio` or Streamable HTTP MCP servers (Filesystem, GitHub, Web Fetch, custom tools) directly from the Command Center.
 
-### 4. Instant Interrupt & Barge-In
-- Interrupt speech or active tasks at any time by saying *"stop"*, *"quiet"*, *"shaz stop"*, or *"cancel"*, pressing `Escape`, or clicking **[STOP]**.
+### 4. Lightweight Background Startup & Dynamic Island HUD
+- **Lazy Main Window:** Starts silently at Windows logon (`--hidden --mini`) without loading the heavy 3D renderer until opened.
+- **Dynamic Island (`Alt+Space`):** Always-on-top compact capsule that expands in place into a Spotlight command & voice bar with SSE streaming replies, active window awareness, smart clipboard actions (Translate / Explain / Summarize / Fix), screen vision, and edge-snapping. Automatically hides during fullscreen games or videos.
 
-### 5. System Telemetry & Desktop Controls
-- **CPU & RAM Ring Gauges:** Live CPU load and memory usage rings in the sidebar.
-- **Tool Calling:** Launch installed apps, open websites, search Google / YouTube / Maps, control media and volume, manage notes and reminders, search files, lock the PC, and analyze the screen or camera.
-- **Custom Voice Commands:** Configure phrase-to-reply and action routines in Settings (ships with `"Wake Up Shaz"`).
+### 5. Persistent Memory, Reminders, Workspaces & System Controls
+- **Local SQLite Storage:** Conversations, long-term user memories, clipboard history, and reboot-proof one-shot or recurring reminders survive restarts.
+- **Workspaces & Window Tiling:** Launch customizable presets (Coding, Focus, Meeting, Creative) and snap open windows side-by-side.
+- **Desktop Automation & Mobile Remote:** Windows UI Automation control inspection, numbered overlays, approval-gated actions, and an upgraded LAN Mobile Remote web app via QR code.
 
-### 6. Always Available: Mini Menu, Tray & Wake Word
-- **Desktop Mini Menu:** Draggable always-on-top capsule showing status, time, screen analysis, microphone, and talk controls.
-- **"Wake Up Shaz" Wake Word:** Closing the main window minimizes Shaz to the system tray while background wake listening stays active.
-- **Start with Windows:** Optional background autostart at login (configurable in Settings or the tray menu).
-- **Mobile Remote (LAN):** Connect a phone on the same Wi-Fi network via QR code to view status and send commands.
+### 6. Pro Hand Tracking, OS Air-Mouse & Spatial Control
+- **Windows OS Air-Mouse:** Control the real Windows cursor across any application with your hand (toggleable from the Quick Ring or Gesture Dock; `Ctrl+Alt+H` panic off). Thumb+index pinch left-clicks, double-pinch double-clicks, thumb+middle pinch right-clicks, and fist clutch freezes the cursor while repositioning your arm.
+- **Precision Ergonomics:** VisionOS-style magnetic target snapping inside Shaz, 3-second Comfort-Box Calibration, and an optional translucent 21-point hand skeleton telemetry HUD.
+- **Analog & Macro Gestures:** Thumb+ring pinch activates the continuous Air Volume Dial; two-finger vertical movement scrolls smoothly; thumbs-up / thumbs-down approve or cancel pending confirmations; open-hand swipes switch virtual desktops; two-hand spread/pinch maximizes or tiles windows.
+- **Flick-to-Select Quick Ring & Mirror Mode:** Two-finger hold opens the radial ring with directional flick selection for Workspaces, OS Air-Mouse, Live Voice, Apps, Files, and Media.
 
-### 7. In-App YouTube Player
-- **Plays inside Shaz:** "Play the Avengers trailer" or "put on some lo-fi" searches YouTube and plays the top result in a floating, draggable glass window, no browser needed.
-- **Voice control:** Pause, resume, mute, next / previous video and close by voice; the "More videos" strip shows the other results.
-- **Smart ducking:** The video turns down while Shaz listens or talks, and Shaz waits for "Wake Up Shaz" instead of mistaking the video's sound for a request.
-
-### 8. Daily News Briefing with Source Comparison
-- **Turkish outlets:** Headlines from BBC Türkçe, Anadolu Ajansı, TRT Haber, NTV, Habertürk, Sözcü, Cumhuriyet, DW Türkçe and Euronews.
-- **Grouped by story:** Gemini merges headlines about the same event, ranks the day's top stories by category and reads a short spoken briefing.
-- **Source comparison:** For each story, see how every outlet framed it (emphasis, tone, what was left out), with links to the originals.
-
-### 9. Hand Gestures & Mirror Mode
-- **Air pointer:** On-device hand tracking (Google MediaPipe, nothing leaves the PC) turns your hand into a pointer. Close your fingers (thumb and index together, or a fist) to click whatever is under it: buttons, tabs, cards, the video.
-- **Gestures:** A fast sweep with an open hand moves to the next / previous video or story; waving closes the open panel.
-- **Mirror mode:** The webcam fills the window behind a Lock Screen–style clock and a scrolling headline ticker, with panels floating on top.
+### 7. In-App YouTube Player & Daily News Briefing
+- **In-App YouTube:** Searches and plays videos inside a floating draggable glass panel with voice playback controls.
+- **News Source Comparison:** Aggregates Turkish outlets (BBC Türkçe, AA, TRT, NTV, Habertürk, Sözcü, Cumhuriyet, DW Türkçe, Euronews), groups stories, and compares outlet framing.
 
 ---
 
@@ -74,12 +64,13 @@
 
 | Component | Technology |
 | :--- | :--- |
-| **Desktop Shell** | Electron 43 (Windows) |
+| **Desktop Shell** | Electron 43 (Windows, context-isolated preload, DPAPI safeStorage) |
 | **Frontend** | React 19 (TypeScript) + Vite 8 |
-| **3D Graphics** | Three.js + React Three Fiber + Drei |
-| **AI & Vision** | Google Gemini REST API |
-| **Text-to-Speech** | Gemini TTS (HD) + Microsoft Edge Neural TTS fallback |
-| **UI Font** | Inter |
+| **3D Graphics** | Three.js + React Three Fiber + Custom GLSL Shaders |
+| **AI & Agents** | Gemini Live API, Gemini / Claude / OpenAI / Local Ollama Router, MCP Client |
+| **Storage** | Built-in SQLite (WAL) |
+| **Hand Tracking** | Google MediaPipe Hand Landmarker + Win32 Native Input (`koffi`) |
+| **Text-to-Speech** | Gemini TTS (HD) + Microsoft Edge Neural TTS |
 
 ---
 
