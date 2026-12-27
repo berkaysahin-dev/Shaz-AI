@@ -1,4 +1,4 @@
-const { ipcRenderer } = require('electron');
+const overlayApi = window.shazOverlay;
 
 const inside = (val, max) => Math.max(8, Math.min(val, max - 8));
 
@@ -88,12 +88,13 @@ function tapPointer() {
   pointerEl.classList.add('tap');
 }
 
-ipcRenderer.on('overlay-clear', () => {
-  document.body.replaceChildren();
-  pointerEl = null;
-});
+if (overlayApi) {
+  overlayApi.onClear(() => {
+    document.body.replaceChildren();
+    pointerEl = null;
+  });
 
-ipcRenderer.on('overlay-mark', (_e, s) => {
+  overlayApi.onMark((s) => {
   if (!s) return;
   if (s.action === 'pointer') {
     movePointer(s.x, s.y);
@@ -128,4 +129,5 @@ ipcRenderer.on('overlay-mark', (_e, s) => {
     const el = addMark('label');
     placePointLabel(el, s.x, s.y, s.text || '');
   }
-});
+  });
+}

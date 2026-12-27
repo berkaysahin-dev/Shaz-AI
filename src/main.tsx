@@ -1,8 +1,10 @@
-import React, { Component, type ErrorInfo, type ReactNode } from 'react'
-import ReactDOM from 'react-dom/client'
-import App from './App.tsx'
-import MiniBar from './MiniBar.tsx'
-import './index.css'
+import React, { Component, Suspense, lazy, type ErrorInfo, type ReactNode } from 'react';
+import ReactDOM from 'react-dom/client';
+import './index.css';
+
+// Code-split Dynamic Island from the heavy 3D App so background boot never loads Three.js or MediaPipe
+const App = lazy(() => import('./App.tsx'));
+const DynamicIsland = lazy(() => import('./hud/DynamicIsland.tsx'));
 
 interface Props {
   children?: ReactNode;
@@ -15,7 +17,7 @@ interface State {
 
 class ErrorBoundary extends Component<Props, State> {
   public state: State = {
-    hasError: false
+    hasError: false,
   };
 
   public static getDerivedStateFromError(error: Error): State {
@@ -34,8 +36,8 @@ class ErrorBoundary extends Component<Props, State> {
           <p style={{ fontSize: '13px', color: 'rgba(255,255,255,0.7)', maxWidth: '400px', wordBreak: 'break-word', marginBottom: '20px' }}>
             {this.state.error?.message || 'Bilinmeyen bir arayüz hatası oluştu.'}
           </p>
-          <button 
-            onClick={() => window.location.reload()} 
+          <button
+            onClick={() => window.location.reload()}
             className="btn btn-primary btn-lg"
           >
             Yeniden Başlat
@@ -48,19 +50,19 @@ class ErrorBoundary extends Component<Props, State> {
   }
 }
 
-// Electron renders a native Windows 11 material behind the page; flag it so CSS can let it show through.
 if (typeof window !== 'undefined' && /Electron/i.test(navigator.userAgent)) {
   document.documentElement.classList.add('is-electron');
 }
 
-// The desktop mini menu loads this same page with #mini
 const isMini = window.location.hash === '#mini';
 if (isMini) document.documentElement.classList.add('is-mini');
 
 ReactDOM.createRoot(document.getElementById('app')!).render(
   <React.StrictMode>
     <ErrorBoundary>
-      {isMini ? <MiniBar /> : <App />}
+      <Suspense fallback={null}>
+        {isMini ? <DynamicIsland /> : <App />}
+      </Suspense>
     </ErrorBoundary>
   </React.StrictMode>,
-)
+);
