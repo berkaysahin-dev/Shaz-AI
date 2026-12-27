@@ -1,6 +1,7 @@
 // Daily news briefing: headlines from several Turkish outlets (fetched by the main
 // process), grouped into stories by Gemini, with how each outlet frames each story.
 import { generate } from './gemini';
+import { getShazBridge } from './ipc';
 
 export interface NewsItem {
   source: string;
@@ -51,9 +52,7 @@ export interface NewsBrief {
   ai: boolean;
 }
 
-const ipc = (): any | null => {
-  try { return (window as any).require?.('electron')?.ipcRenderer ?? null; } catch { return null; }
-};
+const ipc = () => getShazBridge();
 
 const CATEGORY_IDS = new Set<NewsCategory>(['gundem', 'ekonomi', 'dunya', 'spor', 'teknoloji', 'kultur']);
 

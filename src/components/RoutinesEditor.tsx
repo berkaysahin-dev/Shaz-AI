@@ -1,4 +1,5 @@
 import type { Routine, RoutineAction, RoutineActionType } from '../hooks/useShaz';
+import { invokeShaz } from '../lib/ipc';
 
 // Editor for custom commands: "when I say X, reply Y and do Z".
 
@@ -77,7 +78,7 @@ export function RoutinesEditor({ routines, onChange, onTry, language }: Props) {
     update(r.id, { actions: r.actions.map((a, j) => (j === i ? { ...a, ...patch } : a)) });
 
   const pickFile = async (r: Routine, i: number) => {
-    const path = await (window as any).require?.('electron')?.ipcRenderer?.invoke('pick-file').catch(() => null);
+    const path = await invokeShaz<string | null>('pick-file').catch(() => null);
     if (path) updateAction(r, i, { value: path });
   };
 

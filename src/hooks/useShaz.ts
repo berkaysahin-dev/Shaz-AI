@@ -2,6 +2,9 @@ import { useState, useRef, useCallback, useEffect } from 'react';
 import { GEMINI_CONFIG } from '../config/geminiConfig';
 import { MicRecorder, playAudio, playShazSound, base64ToBytes, type Playback, type RecordingEnd } from '../lib/audio';
 import { generate, synthesizeSpeech, testConnection, warmModels, GeminiError, type Content, type Part, type GeminiErrorKind } from '../lib/gemini';
+import { GeminiLiveSession } from '../lib/geminiLive';
+import { LocalWakeWordEngine, isLocalSpeechRecognitionSupported } from '../lib/localWakeWord';
+import { getShazBridge } from '../lib/ipc';
 
 export { playShazSound };
 export type ShazStatus = 'idle' | 'listening' | 'processing' | 'speaking' | 'error';
@@ -33,11 +36,7 @@ export const EDGE_VOICES = [
   { id: 'en-GB-RyanNeural', tr: 'Ryan — İngiliz aksanı', en: 'Ryan — British' },
 ];
 
-const isElectron = typeof window !== 'undefined' && !!(window as any).require;
-const ipc = (): any | null => {
-  if (!isElectron) return null;
-  try { return (window as any).require('electron').ipcRenderer; } catch { return null; }
-};
+const ipc = () => getShazBridge();
 
 // Conversation memory lives for the whole Shaz session (until the app quits). sessionStorage
 // survives closing the window to the tray and page reloads, and is wiped when Shaz exits.
@@ -270,11 +269,45 @@ const TOOLS = [{
         },
       },
     },
+    {
+      name: 'activate_workspace',
+      description: 'Çalışma modunu başlatır (ör. coding, focus, meeting, creative).',
+      parameters: {
+        type: 'OBJECT',
+        properties: { workspace: { type: 'STRING' } },
+        required: ['workspace'],
+      },
+    },
+    {
+      name: 'list_open_windows',
+      description: 'Açık Windows pencerelerini listeler.',
+      parameters: { type: 'OBJECT', properties: {} },
+    },
+    {
+      name: 'focus_window',
+      description: 'Adıyla eşleşen açık pencereyi öne getirir.',
+      parameters: { type: 'OBJECT', properties: { query: { type: 'STRING' } }, required: ['query'] },
+    },
+    {
+      name: 'tile_windows',
+      description: 'Aktif iki pencereyi ekranda yan yana hizalar.',
+      parameters: { type: 'OBJECT', properties: {} },
+    },
+    {
+      name: 'get_clipboard',
+      description: 'Windows panosundaki güncel metni okur.',
+      parameters: { type: 'OBJECT', properties: {} },
+    },
+    {
+      name: 'set_clipboard',
+      description: 'Verilen metni Windows panosuna kopyalar.',
+      parameters: { type: 'OBJECT', properties: { text: { type: 'STRING' } }, required: ['text'] },
+    },
   ],
 }];
 
 // Tools whose result must be read and summarised by the model before replying
-const INFO_TOOLS = new Set(['get_notes', 'get_system_status']);
+const INFO_TOOLS = new Set(['get_notes', 'get_system_status', 'list_open_windows', 'get_clipboard']);
 const AGENT_TOOLS = new Set(['inspect_screen', 'desktop_click', 'desktop_type', 'desktop_press', 'desktop_scroll', 'show_numbers', 'point_to']);
 
 /** Tools the window itself handles (video player, news panel, camera views). */
@@ -288,6 +321,39 @@ async function runTool(name: string, args: any, ui?: UiToolHandler | null): Prom
   }
   const r = ipc();
   if (!r) return { text: 'Bu işlem yalnızca masaüstü uygulamasında yapılabilir.' };
+
+  if (name.startsWith('mcp__')) {
+    const out = await r.invoke('mcp-call-tool', { name, args: args || {} });
+    return { text: String(out || 'MCP aracı tamamlandı.') };
+  }
+  if (name === 'activate_workspace') {
+    const list: any[] = (await r.invoke('workspace-list').catch(() => [])) || [];
+    const q = String(args.workspace || '').toLowerCase();
+    const ws = list.find((w) => String(w.id).toLowerCase() === q || String(w.name).toLowerCase().includes(q));
+    if (!ws) return { text: `"${args.workspace}" çalışma modu bulunamadı.` };
+    const res = await r.invoke('workspace-activate', ws.id);
+    return { text: res?.message || `${ws.name} başlatıldı.` };
+  }
+  if (name === 'list_open_windows') {
+    const wins: any[] = (await r.invoke('os-list-windows').catch(() => [])) || [];
+    return { text: wins.length ? wins.map((w) => `${w.app}: ${w.title}`).join('\n') : 'Açık pencere bulunamadı.' };
+  }
+  if (name === 'focus_window') {
+    const res = await r.invoke('os-focus-window', args.query);
+    return { text: res?.message || 'Pencere odaklandı.' };
+  }
+  if (name === 'tile_windows') {
+    const res = await r.invoke('os-tile-windows');
+    return { text: res?.message || 'Pencereler hizalandı.' };
+  }
+  if (name === 'get_clipboard') {
+    const items: any[] = (await r.invoke('db-list-clipboard', 1).catch(() => [])) || [];
+    return { text: items[0]?.text ? String(items[0].text).slice(0, 2000) : 'Pano boş.' };
+  }
+  if (name === 'set_clipboard') {
+    await r.invoke('db-write-clipboard', args.text);
+    return { text: 'Panoya kopyalandı.' };
+  }
 
   if (name === 'inspect_screen') {
     try {
@@ -503,6 +569,10 @@ export function useShaz(apiKey: string, language: ShazLanguage = 'tr-TR', routin
   const [notice, setNotice] = useState('');
   const [pendingDesktopConfirm, setPendingDesktopConfirm] = useState<string | null>(null);
   const [isMuted, setIsMuted] = useState(false);
+  const [isLiveMode, setIsLiveMode] = useState(false);
+  const liveSessionRef = useRef<GeminiLiveSession | null>(null);
+  const localWakeRef = useRef<LocalWakeWordEngine | null>(null);
+  const localWakeUnavailable = useRef(false);
 
   const [voicePitch, setVoicePitchState] = useState<number>(() => readPref<number>('shaz_voice_pitch', 1.0));
   const [voiceRate, setVoiceRateState] = useState<number>(() => readPref<number>('shaz_voice_rate', 1.0));
@@ -548,6 +618,12 @@ export function useShaz(apiKey: string, language: ShazLanguage = 'tr-TR', routin
     statusRef.current = s;
     setStatus(s);
     if (s !== 'listening') setLiveTranscript('');
+    // Windows Audio Ducking: gently lower media audio while listening or speaking
+    if (s === 'listening' || s === 'speaking') {
+      void ipc()?.invoke('audio-duck').catch(() => {});
+    } else if (s === 'idle' || s === 'error') {
+      void ipc()?.invoke('audio-unduck', false).catch(() => {});
+    }
   }, []);
 
   const flashNotice = useCallback((text: string) => {
@@ -758,16 +834,29 @@ export function useShaz(apiKey: string, language: ShazLanguage = 'tr-TR', routin
 
     try {
       const system = await systemPrompt();
+      const mcpTools: any[] = (await ipc()?.invoke('mcp-list-tools').catch(() => [])) || [];
+      const mergedTools = mcpTools.length
+        ? [{
+            functionDeclarations: [
+              ...TOOLS[0].functionDeclarations,
+              ...mcpTools.map((mt: any) => ({
+                name: mt.name,
+                description: mt.description || mt.name,
+                parameters: { type: 'OBJECT', properties: {} },
+              })),
+            ],
+          }]
+        : TOOLS;
       const userContent: Content = { role: 'user', parts };
       let loopContents: Content[] = [...historyRef.current, userContent];
       let reply = '';
 
-      for (let step = 0; step < 6; step++) {
+      for (let step = 0; step < 8; step++) {
         const result = await generate({
           apiKey: key,
           contents: loopContents,
           system,
-          tools: opts.tools === false ? undefined : TOOLS,
+          tools: opts.tools === false ? undefined : mergedTools,
           signal: controller.signal,
         });
         if (session !== sessionRef.current) return;
@@ -831,6 +920,10 @@ export function useShaz(apiKey: string, language: ShazLanguage = 'tr-TR', routin
       const textParts = parts.filter(p => p.text);
       pushHistory({ role: 'user', parts: textParts.length ? textParts : [{ text: display }] });
       pushHistory({ role: 'model', parts: [{ text: reply }] });
+
+      // Persist turn to local SQLite database so conversations survive restarts
+      void ipc()?.invoke('db-append-message', { sessionId: 'main', source: 'main', role: 'user', content: display }).catch(() => {});
+      void ipc()?.invoke('db-append-message', { sessionId: 'main', source: 'main', role: 'model', content: reply }).catch(() => {});
 
       reply = stripEmoji(reply);
       setConversation(prev => [...prev, { role: 'model', content: reply }]);
@@ -1249,14 +1342,155 @@ export function useShaz(apiKey: string, language: ShazLanguage = 'tr-TR', routin
     if (apiKey.trim()) warmModels(apiKey);
   }, [apiKey]);
 
-  // Hands-free mode: start the background wake-word loop on launch and once a key is saved
+  // Hydrate persistent SQLite conversation history on initial mount
   useEffect(() => {
-    if (!isAlwaysListening || !apiKey.trim() || isMuted) return;
+    if (conversation.length > 0) return;
+    void ipc()?.invoke('db-get-messages', { limit: 16, source: 'main' }).then((rows: any[]) => {
+      if (!Array.isArray(rows) || !rows.length) return;
+      const msgs: Message[] = rows
+        .filter((r) => r.role === 'user' || r.role === 'model')
+        .map((r) => ({ role: r.role, content: String(r.content || '') }));
+      if (msgs.length) {
+        setConversation(msgs);
+        historyRef.current = msgs.map((m): Content => ({ role: m.role === 'model' ? 'model' : 'user', parts: [{ text: m.content }] })).slice(-GEMINI_CONFIG.HISTORY_TURNS);
+      }
+    }).catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Gemini Live Full-Duplex WebSocket Voice Mode
+  const stopLiveSession = useCallback(() => {
+    if (liveSessionRef.current) {
+      liveSessionRef.current.close();
+      liveSessionRef.current = null;
+    }
+    setIsLiveMode(false);
+    setAudioLevel(0);
+    if (statusRef.current !== 'error') updateStatus('idle');
+  }, [updateStatus]);
+
+  const startLiveSession = useCallback(async () => {
+    const key = live.current.apiKey.trim();
+    if (!key) {
+      showError('key', tr ? 'Önce Ayarlar’dan Gemini API anahtarınızı girin.' : 'Add your Gemini API key in Settings first.');
+      return;
+    }
+    haltAll();
+    localWakeRef.current?.stop();
+    clearError();
+    setIsLiveMode(true);
+    updateStatus('processing');
+
+    try {
+      const sys = await systemPrompt();
+      const liveSession = new GeminiLiveSession({
+        apiKey: key,
+        systemInstruction: sys,
+        voiceName: live.current.geminiVoice || 'Charon',
+        tools: TOOLS,
+        callbacks: {
+          onStateChange: (st) => {
+            if (st === 'connecting') updateStatus('processing');
+            else if (st === 'connected' || st === 'listening') updateStatus('listening');
+            else if (st === 'speaking') updateStatus('speaking');
+            else if (st === 'closed') {
+              liveSessionRef.current = null;
+              setIsLiveMode(false);
+              setAudioLevel(0);
+              updateStatus('idle');
+            }
+          },
+          onUserTranscript: (text) => setLiveTranscript(text),
+          onModelTranscript: (text, isFinal) => {
+            setCurrentResponse(text);
+            if (isFinal && text.trim()) {
+              setConversation((prev) => [...prev, { role: 'model', content: text.trim() }]);
+              void ipc()?.invoke('db-append-message', { sessionId: 'live', source: 'main', role: 'model', content: text.trim() }).catch(() => {});
+            }
+          },
+          onAudioLevel: (lvl) => setAudioLevel(lvl),
+          onToolCall: async (calls) => {
+            const results = [];
+            for (const c of calls) {
+              const out = await runTool(c.name, c.args, live.current.uiTools);
+              setConversation((prev) => [...prev, { role: 'system', content: out.text }]);
+              results.push({ id: c.id, name: c.name, response: { result: out.text } });
+            }
+            playShazSound('success');
+            return results;
+          },
+          onError: (msg) => {
+            flashNotice(msg);
+          },
+        },
+      });
+      liveSessionRef.current = liveSession;
+      await liveSession.connect();
+      playShazSound('wake');
+      flashNotice(tr ? 'Canlı Ses (Gemini Live) bağlı' : 'Gemini Live connected');
+    } catch (e: any) {
+      liveSessionRef.current?.close();
+      liveSessionRef.current = null;
+      setIsLiveMode(false);
+      flashNotice(tr ? 'Canlı ses kurulamadı, standart moda geçiliyor.' : 'Live voice unavailable, using standard voice.');
+      startListeningRef.current('active');
+    }
+  }, [clearError, flashNotice, haltAll, showError, tr, updateStatus]);
+
+  const toggleLiveMode = useCallback(() => {
+    if (isLiveMode || liveSessionRef.current?.isActive()) {
+      stopLiveSession();
+    } else {
+      void startLiveSession();
+    }
+  }, [isLiveMode, startLiveSession, stopLiveSession]);
+
+  // Local wake-word engine: runs on-device without consuming cloud API quota while idle
+  useEffect(() => {
+    if (!isAlwaysListening || !apiKey.trim() || isMuted || isLiveMode) {
+      localWakeRef.current?.stop();
+      return;
+    }
+
+    if (isLocalSpeechRecognitionSupported() && !localWakeUnavailable.current) {
+      if (!localWakeRef.current) {
+        localWakeRef.current = new LocalWakeWordEngine({
+          language,
+          onWake: (hit) => {
+            if (statusRef.current !== 'idle') return;
+            localWakeRef.current?.stop();
+            playShazSound('wake');
+            focusAppWindow();
+            if (hit.command) {
+              void sendTextMessage(hit.command);
+            } else {
+              startListeningRef.current('active');
+            }
+          },
+          onUnavailable: () => {
+            localWakeUnavailable.current = true;
+            if (statusRef.current === 'idle' && !recorderRef.current && live.current.isAlwaysListening && !live.current.isMuted) {
+              startListeningRef.current('passive');
+            }
+          },
+        });
+      }
+      localWakeRef.current.updateConfig(language);
+      if (status === 'idle') {
+        const started = localWakeRef.current.start();
+        if (started) return;
+      } else {
+        localWakeRef.current.stop();
+        return;
+      }
+    }
+
+    // Fallback to acoustic passive loop only if local SpeechRecognition is unavailable
     const t = setTimeout(() => {
       if (statusRef.current === 'idle' && !recorderRef.current) startListeningRef.current('passive');
     }, 800);
     return () => clearTimeout(t);
-  }, [apiKey, isAlwaysListening, isMuted]);
+  }, [apiKey, focusAppWindow, isAlwaysListening, isLiveMode, isMuted, language, sendTextMessage, status]);
 
   // Recover automatically when an audio device is reconnected or internet returns
   useEffect(() => {
@@ -1293,8 +1527,13 @@ export function useShaz(apiKey: string, language: ShazLanguage = 'tr-TR', routin
   // Keep the visible chat for the whole session, like the model's memory
   useEffect(() => { writeSession('shaz_conversation', conversation.slice(-400)); }, [conversation]);
 
-  // Clean up the microphone and audio when the app unmounts
-  useEffect(() => () => { haltAll(); }, [haltAll]);
+  // Clean up the microphone, live session, wake engine, and audio when the app unmounts
+  useEffect(() => () => {
+    localWakeRef.current?.stop();
+    liveSessionRef.current?.close();
+    haltAll();
+    void ipc()?.invoke('audio-unduck', true).catch(() => {});
+  }, [haltAll]);
 
   return {
     status,
@@ -1308,6 +1547,9 @@ export function useShaz(apiKey: string, language: ShazLanguage = 'tr-TR', routin
     pendingDesktopConfirm,
     confirmDesktopAction,
     isMuted,
+    isLiveMode,
+    toggleLiveMode,
+    stopLiveSession,
     isAlwaysListening,
     toggleAlwaysListening,
     voicePitch,

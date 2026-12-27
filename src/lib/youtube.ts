@@ -1,3 +1,5 @@
+import { getShazBridge } from './ipc';
+
 export interface YouTubeVideo {
   id: string;
   title: string;
@@ -8,7 +10,7 @@ export interface YouTubeVideo {
 }
 
 export async function searchYouTube(query: string, limit = 8): Promise<YouTubeVideo[]> {
-  const r = (window as any).require?.('electron')?.ipcRenderer;
+  const r = getShazBridge();
   if (!r) throw new Error('YouTube araması yalnızca masaüstü uygulamasında çalışır.');
   const res = await r.invoke('youtube-search', { query, limit });
   if (!res?.ok) throw new Error(res?.error || 'YouTube’a ulaşılamadı.');
