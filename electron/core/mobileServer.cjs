@@ -26,8 +26,18 @@ function createMobileServer({ onCommand, onQuickAction, getStatus }) {
   }
 
   const server = http.createServer((req, res) => {
-    const url = new URL(req.url, `http://${req.headers.host}`);
-    const token = url.searchParams.get('token');
+    let url;
+    try {
+      url = new URL(req.url || '/', 'http://127.0.0.1');
+    } catch {
+      res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Bad Request');
+      return;
+    }
+
+    const authHeader = String(req.headers.authorization || '');
+    const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    const token = bearerToken || url.searchParams.get('token');
 
     if (!isValidToken(token)) {
       res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
@@ -135,12 +145,14 @@ function createMobileServer({ onCommand, onQuickAction, getStatus }) {
   </div>
   <script>
     const TOKEN = ${JSON.stringify(token)};
+    try { if (window.location.search.includes('token=')) history.replaceState(null, '', '/'); } catch {}
+    const AUTH_HEADERS = { 'Authorization': 'Bearer ' + TOKEN };
     const replyEl = document.getElementById('reply');
     const cmdEl = document.getElementById('cmd');
     cmdEl.addEventListener('keydown', (e) => { if (e.key === 'Enter') sendCmd(); });
     async function refreshStatus() {
       try {
-        const r = await fetch('/api/status?token=' + TOKEN);
+        const r = await fetch('/api/status', { headers: AUTH_HEADERS });
         const d = await r.json();
         document.getElementById('metrics').textContent = 'CPU %' + d.cpuUsage + ' • RAM %' + d.memUsage;
       } catch {}
@@ -153,8 +165,8 @@ function createMobileServer({ onCommand, onQuickAction, getStatus }) {
       cmdEl.value = '';
       replyEl.textContent = 'Düşünüyor…';
       try {
-        const r = await fetch('/api/command?token=' + TOKEN, {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
+        const r = await fetch('/api/command', {
+          method: 'POST', headers: { ...AUTH_HEADERS, 'Content-Type': 'application/json' },
           body: JSON.stringify({ text: val })
         });
         const d = await r.json();
@@ -164,8 +176,8 @@ function createMobileServer({ onCommand, onQuickAction, getStatus }) {
     async function quick(action) {
       replyEl.textContent = 'Uygulanıyor…';
       try {
-        const r = await fetch('/api/quick?token=' + TOKEN, {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
+        const r = await fetch('/api/quick', {
+          method: 'POST', headers: { ...AUTH_HEADERS, 'Content-Type': 'application/json' },
           body: JSON.stringify({ action })
         });
         const d = await r.json();
@@ -201,7 +213,7 @@ function createMobileServer({ onCommand, onQuickAction, getStatus }) {
     return { ip, port: PORT, token: qrToken, url: `http://${ip}:${PORT}?token=${qrToken}` };
   }
 
-  return { ensureStarted, getQrInfo };
+  return { ensureStarted, getQrInfo, server, qrToken };
 }
 
 module.exports = { createMobileServer };

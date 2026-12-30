@@ -30,6 +30,7 @@ const { createModelRouter, listOllamaModels } = require('./core/modelRouter.cjs'
 const { createMcpManager } = require('./core/mcpClient.cjs');
 const { createAiBridge } = require('./core/aiBridge.cjs');
 const { createMobileServer } = require('./core/mobileServer.cjs');
+const { isBlockedFileExtension, isSafeQuickFile } = require('./core/fileSafety.cjs');
 const { checkForUpdates } = require('./core/updater.cjs');
 
 const isDev = process.env.NODE_ENV === 'development';
@@ -712,6 +713,8 @@ async function runSystemTool(name, args = {}) {
       }
     } else if (type === 'file') {
       if (!value) return 'Dosya seçilmedi.';
+      if (isBlockedFileExtension(value)) return 'Güvenlik nedeniyle yürütülebilir veya kısayol dosyaları açılamaz.';
+      if (!fs.existsSync(value)) return 'Belirtilen dosya bulunamadı.';
       const err = await shell.openPath(value);
       return err ? `Açılamadı: ${err}` : `${path.basename(value)} açıldı.`;
     } else {
@@ -1183,8 +1186,13 @@ function registerIpcHandlers() {
 
   ipcMain.handle('open-quick-file', async (_e, filePath) => {
     const p = String(filePath || '');
-    const blocked = /\.(exe|msi|bat|cmd|com|scr|ps1|vbs|vbe|js|jse|wsf|wsh|hta|pif|cpl|jar|reg)$/i;
-    if (!p || blocked.test(p) || !fs.existsSync(p)) return { ok: false };
+    const userHome = app.getPath('home');
+    const allowedDirs = [
+      path.join(userHome, 'Desktop'),
+      path.join(userHome, 'Downloads'),
+      path.join(userHome, 'Documents'),
+    ];
+    if (!isSafeQuickFile(p, allowedDirs)) return { ok: false, error: 'Blocked or outside allowed folders' };
     const err = await shell.openPath(p);
     return { ok: !err, error: err || '' };
   });

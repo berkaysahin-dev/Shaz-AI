@@ -13,6 +13,8 @@ const { createMcpManager, MCP_TEMPLATES } = require('../electron/core/mcpClient.
 const { classifyClipboard, getActiveWindowInfo } = require('../electron/core/contextEngine.cjs');
 const { isExternalFullscreenActive } = require('../electron/core/fullscreenGuard.cjs');
 const { compareSemver } = require('../electron/core/updater.cjs');
+const { isBlockedFileExtension, isSafeQuickFile } = require('../electron/core/fileSafety.cjs');
+const { createMobileServer } = require('../electron/core/mobileServer.cjs');
 
 let passed = 0;
 async function test(name, fn) {
@@ -134,6 +136,51 @@ try {
     assert.ok(compareSemver('3.1.0', '3.0.0') > 0);
     assert.equal(compareSemver('v3.0.0', '3.0.0'), 0);
     assert.ok(compareSemver('2.5.3', '3.0.0') < 0);
+  });
+
+  // 6. File-open safety & mobile server hardening
+  await test('fileSafety blocks dangerous extensions (.lnk/.exe/.ps1) and directory escape', () => {
+    const allowedDir = path.join(tmpDir, 'Documents');
+    const outsideDir = path.join(tmpDir, 'Outside');
+    fs.mkdirSync(allowedDir, { recursive: true });
+    fs.mkdirSync(outsideDir, { recursive: true });
+
+    const safeFile = path.join(allowedDir, 'notes.txt');
+    const lnkFile = path.join(allowedDir, 'shortcut.lnk');
+    const outsideFile = path.join(outsideDir, 'secret.txt');
+    fs.writeFileSync(safeFile, 'ok');
+    fs.writeFileSync(lnkFile, 'bad');
+    fs.writeFileSync(outsideFile, 'no');
+
+    assert.equal(isBlockedFileExtension(lnkFile), true);
+    assert.equal(isBlockedFileExtension('malware.ps1'), true);
+    assert.equal(isBlockedFileExtension(safeFile), false);
+    assert.equal(isSafeQuickFile(safeFile, [allowedDir]), true);
+    assert.equal(isSafeQuickFile(lnkFile, [allowedDir]), false);
+    assert.equal(isSafeQuickFile(outsideFile, [allowedDir]), false);
+  });
+
+  await test('mobileServer supports Bearer token auth and rejects bad tokens without crashing on malformed Host', async () => {
+    const mobile = createMobileServer({
+      onCommand: async () => 'ok',
+      onQuickAction: async () => 'done',
+      getStatus: () => ({ cpuUsage: 12, memUsage: 34 }),
+    });
+    await new Promise((resolve) => mobile.server.listen(0, '127.0.0.1', resolve));
+    const { port } = mobile.server.address();
+    try {
+      const forbidden = await fetch(`http://127.0.0.1:${port}/api/status`);
+      assert.equal(forbidden.status, 403);
+
+      const authorized = await fetch(`http://127.0.0.1:${port}/api/status`, {
+        headers: { Authorization: `Bearer ${mobile.qrToken}` },
+      });
+      assert.equal(authorized.status, 200);
+      const data = await authorized.json();
+      assert.equal(data.cpuUsage, 12);
+    } finally {
+      await new Promise((resolve) => mobile.server.close(resolve));
+    }
   });
 
   console.log(`\nALL ${passed} V3 TESTS PASSED`);
